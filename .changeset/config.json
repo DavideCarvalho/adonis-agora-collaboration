@@ -2,7 +2,9 @@
   "$schema": "https://unpkg.com/@changesets/config@3.0.0/schema.json",
   "changelog": [
     "@changesets/changelog-github",
-    { "repo": "DavideCarvalho/adonis-agora-collaboration" }
+    {
+      "repo": "DavideCarvalho/adonis-agora-collaboration"
+    }
   ],
   "commit": false,
   "fixed": [],
@@ -13,5 +15,6 @@
   "ignore": [],
   "___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH": {
     "onlyUpdatePeerDependentsWhenOutOfRange": true
-  }
+  },
+  "format": false
 }
