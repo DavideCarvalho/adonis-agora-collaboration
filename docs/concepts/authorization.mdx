@@ -132,7 +132,7 @@ All three are enforced by the library, on both the socket and the REST surface:
 | Permission | On the WebSocket | On the REST routes |
 | --- | --- | --- |
 | `canRead` | the handshake is refused | `/token`, `/comments` (GET), `/versions` (GET) and `/state` (GET) answer `403` |
-| `canWrite` | the connection is made **read-only** — inbound updates are dropped, outbound sync continues | `/versions` (POST) and `/versions/restore` answer `403` |
+| `canWrite` | the connection is made **read-only** — inbound updates are dropped, outbound sync continues | `/versions` (POST), `PATCH /versions/:id` and `/versions/restore` answer `403` |
 | `canComment` | — | `/comments` POST answers `403`; PATCH and DELETE need it **and** authorship |
 
 `canComment` is permission to *add* an annotation, not to silence someone else's. Resolving or

@@ -130,7 +130,8 @@ describe('provider route registration phase', () => {
 
     expect(router.store).toContain('GET /collaboration/token');
     expect(router.store).toContain('POST /collaboration/versions/restore');
-    expect(router.store).toHaveLength(10);
+    expect(router.store).toContain('PATCH /collaboration/versions/:id');
+    expect(router.store).toHaveLength(11);
     expect(router.orphaned).toEqual([]);
 
     await provider.shutdown();

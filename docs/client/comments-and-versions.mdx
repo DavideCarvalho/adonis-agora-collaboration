@@ -89,15 +89,16 @@ lets the sidebar still show what a comment was about. See
 ## `useVersions`
 
 ```tsx
-const { versions, meta, loading, error, create, restore, refresh } = useVersions({ docName })
+const { versions, meta, loading, error, create, rename, restore, refresh } = useVersions({ docName })
 
 const version = await create('before review')  // label is optional
+await rename(versions[0].id, 'revisão da banca')  // null clears the label
 await restore(versions[0].id)
 ```
 
-Both writes refetch, because both change the list. `create` adds a row with a server-assigned `seq`;
-`restore` adds one too — the state it replaced, saved as `restored from #<seq>` before the old
-content is applied.
+`create` and `restore` refetch, because both change the list. `create` adds a row with a
+server-assigned `seq`; `restore` adds one too — the state it replaced, saved as
+`restored from #<seq>` before the old content is applied. `rename` updates the label in place.
 
 Render `seq` rather than `id`: it is the friendly 1, 2, 3… the library maintains for exactly this.
 

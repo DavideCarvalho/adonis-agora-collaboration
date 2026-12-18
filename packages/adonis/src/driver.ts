@@ -49,6 +49,16 @@ export interface CollaborationDriver {
   listVersions(docName: string, page?: ListPageOptions): Promise<CollabVersion[]>;
 
   /**
+   * Sets a version's label (`null` clears it). Optional on custom drivers;
+   * the built-in drivers delegate to the storage's `renameVersion`.
+   */
+  renameVersion?(
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ): Promise<CollabVersion | null>;
+
+  /**
    * How many versions the history has. Optional: without it the manager
    * counts `listVersions(docName)`.
    */

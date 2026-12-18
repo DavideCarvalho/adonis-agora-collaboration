@@ -53,6 +53,18 @@ function makeManager(): CollabManagerLike & { calls: string[] } {
       calls.push(`versions-order:${order}`);
       return [{ id: 'v1', seq: 1 }];
     },
+    async renameVersion({
+      docName,
+      versionId,
+      label,
+    }: {
+      docName: string;
+      versionId: string;
+      label: string | null;
+    }) {
+      calls.push(`rename-version:${docName}:${versionId}:${label}`);
+      return versionId === 'v1' ? { id: versionId, seq: 1, label } : null;
+    },
     async countVersions({ docName }: { docName: string }) {
       calls.push(`versions-count:${docName}`);
       return 120;
@@ -235,6 +247,7 @@ describe('collaborationRoutes registration', () => {
         'GET /token',
         'GET /versions',
         'PATCH /comments/:id',
+        'PATCH /versions/:id',
         'POST /comments',
         'POST /state',
         'POST /versions',
@@ -357,6 +370,52 @@ describe('comments + versions endpoints', () => {
     expect(manager.calls.some((c) => c.includes('"body":"note"'))).toBe(true);
     // createdBy comes from the authenticated user now, not from the body.
     expect(manager.calls.some((c) => c === 'version:d/1:u1:v')).toBe(true);
+  });
+
+  it('renames a version with canWrite and answers 404 when it is not of that document', async () => {
+    const manager = makeManager();
+    const { router, find } = makeRouter();
+    await collaborationRoutes(router, baseOptions(manager));
+
+    const renameCtx = makeCtx({
+      qs: { doc: 'd/1' },
+      params: { id: 'v1' },
+      body: { label: '  revisão  ' },
+      user: { id: 'u1' },
+    });
+    const renamed = await find('PATCH', '/versions/:id').handler(renameCtx);
+    expect(renamed).toMatchObject({ id: 'v1', label: 'revisão' });
+    expect(manager.calls).toContain('rename-version:d/1:v1:revisão');
+
+    const clearCtx = makeCtx({
+      qs: { doc: 'd/1' },
+      params: { id: 'v1' },
+      body: { label: '   ' },
+      user: { id: 'u1' },
+    });
+    await find('PATCH', '/versions/:id').handler(clearCtx);
+    expect(manager.calls).toContain('rename-version:d/1:v1:null');
+
+    const missingCtx = makeCtx({
+      qs: { doc: 'd/1' },
+      params: { id: 'v-other' },
+      body: { label: 'x' },
+      user: { id: 'u1' },
+    });
+    await find('PATCH', '/versions/:id').handler(missingCtx);
+    expect(missingCtx.__responses[0]).toEqual({
+      status: 404,
+      payload: { error: 'version not found' },
+    });
+
+    const invalidCtx = makeCtx({
+      qs: { doc: 'd/1' },
+      params: { id: 'v1' },
+      body: { label: 123 },
+      user: { id: 'u1' },
+    });
+    await find('PATCH', '/versions/:id').handler(invalidCtx);
+    expect(invalidCtx.__responses[0]).toMatchObject({ status: 400 });
   });
 });
 

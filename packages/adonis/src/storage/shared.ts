@@ -1,4 +1,4 @@
-import type { CollaborationStorage, ListPageOptions } from '../types.js';
+import type { CollaborationStorage, CollabVersion, ListPageOptions } from '../types.js';
 
 /**
  * Pure helpers shared by every storage implementation. Nothing here touches a
@@ -75,6 +75,24 @@ export async function countVersionsIn(
 ): Promise<number> {
   if (storage.countVersions) return storage.countVersions(docName);
   return (await storage.listVersions(docName)).length;
+}
+
+/**
+ * Renames a stored version through `storage.renameVersion`, failing clearly
+ * when the storage does not keep version metadata to update.
+ */
+export async function renameVersionIn(
+  storage: CollaborationStorage,
+  docName: string,
+  versionId: string,
+  label: string | null,
+): Promise<CollabVersion | null> {
+  if (!storage.renameVersion) {
+    throw new Error(
+      '[@adonis-agora/collaboration] this storage does not support renaming versions',
+    );
+  }
+  return storage.renameVersion(docName, versionId, label);
 }
 
 /** `storage.countComments`, or the length of the full listing when the storage has none. */

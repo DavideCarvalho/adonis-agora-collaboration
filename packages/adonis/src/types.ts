@@ -227,6 +227,17 @@ export interface CollaborationStorage {
    */
   countVersions?(docName: string): Promise<number>;
   saveVersion(docName: string, version: CollabVersion, snapshot: Uint8Array): Promise<void>;
+  /**
+   * Sets a version's label (`null` clears it) and returns the updated version,
+   * or `null` when the document has no such version. Optional: storages that
+   * do not keep version metadata (FileSystemStorage) omit it and the manager
+   * reports renaming as unsupported.
+   */
+  renameVersion?(
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ): Promise<CollabVersion | null>;
   loadVersionSnapshot(docName: string, versionId: string): Promise<Uint8Array | null>;
   /**
    * Delete all but the `keep` most recent versions, per document. Returns how

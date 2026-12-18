@@ -67,6 +67,8 @@ function makeWrapper(extra: { prefix?: string } = {}) {
   return { wrapper, fetchMock };
 }
 
+// (rename test below overrides fetchMock for the PATCH response)
+
 describe('useComments', () => {
   beforeEach(() => vi.unstubAllGlobals());
   afterEach(() => vi.unstubAllGlobals());
@@ -148,6 +150,25 @@ describe('useVersions', () => {
     });
 
     await waitFor(() => expect(result.current.versions.length).toBeGreaterThanOrEqual(1));
+  });
+
+  it('renames a version via PATCH and updates the label locally', async () => {
+    const { wrapper, fetchMock } = makeWrapper();
+    const { result } = renderHook(() => useVersions({ docName: 'docs/9' }), { wrapper });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    fetchMock.mockResolvedValueOnce(Response.json({ ...versions[0], label: 'revisão da banca' }));
+
+    await act(async () => {
+      await result.current.rename('v1', 'revisão da banca');
+    });
+
+    const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toBe('https://api.app/collaboration/versions/v1?doc=docs%2F9');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body as string)).toEqual({ label: 'revisão da banca' });
+    expect(result.current.versions[0]?.label).toBe('revisão da banca');
   });
 });
 

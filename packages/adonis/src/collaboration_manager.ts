@@ -379,6 +379,29 @@ export class CollaborationManager {
     return this.#driverFor(docName).then((driver) => driver.listVersions(docName, options));
   }
 
+  /**
+   * Sets a version's label (`null` clears it) without touching its snapshot,
+   * `seq` or author. Returns `null` when the document has no such version.
+   */
+  renameVersion({
+    docName,
+    versionId,
+    label,
+  }: {
+    docName: string;
+    versionId: string;
+    label: string | null;
+  }): Promise<CollabVersion | null> {
+    return this.#driverFor(docName).then((driver) => {
+      if (!driver.renameVersion) {
+        throw new Error(
+          '[@adonis-agora/collaboration] this engine does not support renaming versions',
+        );
+      }
+      return driver.renameVersion(docName, versionId, label);
+    });
+  }
+
   /** How many versions the document has — the `total` next to a page of {@link listVersions}. */
   async countVersions({ docName }: { docName: string }): Promise<number> {
     const driver = await this.#driverFor(docName);

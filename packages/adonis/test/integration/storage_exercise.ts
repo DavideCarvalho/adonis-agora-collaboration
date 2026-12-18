@@ -26,6 +26,10 @@ export async function exercise(storage: LucidStorage): Promise<void> {
     'v2',
   ]);
   expect(await storage.loadVersionSnapshot('docs/a', 'v2')).toEqual(new Uint8Array([2]));
+  const renamed = await storage.renameVersion!('docs/a', 'v2', 'revisão');
+  expect(renamed).toMatchObject({ id: 'v2', seq: 2, label: 'revisão', createdBy: 'user-1' });
+  expect((await storage.listVersions('docs/a')).find((v) => v.id === 'v2')?.label).toBe('revisão');
+  expect(await storage.renameVersion!('docs/a', 'missing', 'x')).toBeNull();
   expect(await storage.pruneVersions({ keep: 1 })).toBe(2);
 
   await storage.saveComment('docs/a', comment('c1'));

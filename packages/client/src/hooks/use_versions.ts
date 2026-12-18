@@ -4,6 +4,7 @@ import { useCollaborationContext } from '../context.js';
 import { useCollabRealtime } from '../realtime.js';
 import {
   createVersion as apiCreateVersion,
+  renameVersion as apiRenameVersion,
   restoreVersion as apiRestoreVersion,
   listVersions,
 } from '../rest_client.js';
@@ -31,6 +32,8 @@ export interface UseVersionsResult {
   error: Error | null;
   refresh(): Promise<void>;
   create(label?: string | null): Promise<CollabVersion>;
+  /** Sets the version's label, or clears it with `null`. */
+  rename(versionId: string, label: string | null): Promise<void>;
   restore(versionId: string): Promise<void>;
 }
 
@@ -110,6 +113,16 @@ export function useVersions(options: UseVersionsOptions): UseVersionsResult {
     [config, docName, refresh],
   );
 
+  const rename = useCallback<UseVersionsResult['rename']>(
+    async (versionId, label) => {
+      await apiRenameVersion(config, docName, versionId, label);
+      setVersions((current) =>
+        current.map((version) => (version.id === versionId ? { ...version, label } : version)),
+      );
+    },
+    [config, docName],
+  );
+
   const restore = useCallback<UseVersionsResult['restore']>(
     async (versionId) => {
       await apiRestoreVersion(config, docName, versionId);
@@ -118,5 +131,5 @@ export function useVersions(options: UseVersionsOptions): UseVersionsResult {
     [config, docName, refresh],
   );
 
-  return { versions, meta, loading, error, refresh, create, restore };
+  return { versions, meta, loading, error, refresh, create, rename, restore };
 }

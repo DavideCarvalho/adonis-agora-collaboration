@@ -1,6 +1,6 @@
 ---
 title: REST routes
-description: The ten built-in endpoints — the full request and response reference, how they are auto-registered, the three levels of control over them, and why every document name travels as a query or body field.
+description: The eleven built-in endpoints — the full request and response reference, how they are auto-registered, the three levels of control over them, and why every document name travels as a query or body field.
 icon: Route
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 Collaboration is not only a WebSocket. Everything that is not the live document — the credential
 to open it, its comment threads, its version history, its raw bytes — travels over ordinary HTTP.
-The provider mounts ten endpoints under `/collaboration` at boot, and because they are ordinary
+The provider mounts eleven endpoints under `/collaboration` at boot, and because they are ordinary
 Adonis routes, Tuyau types them for your frontend like any other.
 
 ## The endpoints
@@ -22,6 +22,7 @@ Adonis routes, Tuyau types them for your frontend like any other.
 | `DELETE` | `/collaboration/comments/:id?doc=` | remove a comment |
 | `GET` | `/collaboration/versions?doc=&sort=&page=&size=` | list a document's versions |
 | `POST` | `/collaboration/versions` | create a named version |
+| `PATCH` | `/collaboration/versions/:id?doc=` | rename or clear a version's label |
 | `POST` | `/collaboration/versions/restore` | restore a version into the live document |
 | `GET` | `/collaboration/state?doc=` | read the raw document binary |
 | `POST` | `/collaboration/state?doc=` | persist a document binary (worker only) |
@@ -30,7 +31,7 @@ Adonis routes, Tuyau types them for your frontend like any other.
 `researches/42/writing` has slashes in it, so putting it in a route segment means escaping it and
 un-escaping it correctly everywhere forever. Every endpoint takes the name in the **query string**
 (`?doc=`) or the **body** (`docName`) instead. The only path parameter in the whole surface is a
-comment id, which is a UUID.
+comment or version id, which is a UUID.
 </Callout>
 
 ## Reference
@@ -109,16 +110,19 @@ commenter. `canComment` alone gets you `403` on someone else's thread.
 ### Versions
 
 ```http
-GET  /collaboration/versions?doc=researches/42/writing
-POST /collaboration/versions            { "docName": "…", "label": "before review" }
-POST /collaboration/versions/restore    { "docName": "…", "versionId": "…" }
+GET   /collaboration/versions?doc=researches/42/writing
+POST  /collaboration/versions                        { "docName": "…", "label": "before review" }
+PATCH /collaboration/versions/:id?doc=…               { "label": "revisão" }   // null clears it
+POST  /collaboration/versions/restore                { "docName": "…", "versionId": "…" }
 ```
 
 `GET /versions` answers the same `{ data, meta }` page and takes `page`/`size` like
 `GET /comments`. Its `sort` is `seq` (oldest first, the default) or `-seq` (newest first); it has
 no filter field, so any `filter[…]` answers `400`. `POST /versions` returns
 the created `CollabVersion`; like a comment, its `createdBy` is the authenticated caller and a
-`userId` in the body is ignored. `POST /versions/restore` returns `204`
+`userId` in the body is ignored. `PATCH /versions/:id` sets (or clears, with `label: null`) only the
+label — snapshot, `seq` and author are untouched — and returns the updated `CollabVersion`; an id
+that is not in the document answers `404`. `POST /versions/restore` returns `204`
 and takes effect **live** — every connected client receives the restored content through the sync
 protocol, and the state the restore replaced is written to the history first as
 `restored from #<seq>`, attributed to the caller. See
@@ -204,7 +208,7 @@ and then runs the document's `authorize`, requiring the permission that route ne
 | Endpoint | Requires |
 | --- | --- |
 | `GET /comments`, `GET /versions`, `GET /state` | `canRead` |
-| `POST /versions`, `POST /versions/restore` | `canWrite` |
+| `POST /versions`, `PATCH /versions/:id`, `POST /versions/restore` | `canWrite` |
 | `POST /comments` | `canComment` |
 | `PATCH`/`DELETE /comments/:id` | `canComment` **and** authorship — or `canWrite` to moderate |
 

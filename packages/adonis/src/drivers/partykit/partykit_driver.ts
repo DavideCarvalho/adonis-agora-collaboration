@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import { partyKitServerKey } from '../../auth/partykit_keys.js';
 import { signCollabToken } from '../../auth/token.js';
 import type { CollaborationDriver, PartyKitDriverOptions } from '../../driver.js';
-import { countVersionsIn } from '../../storage/shared.js';
+import { countVersionsIn, renameVersionIn } from '../../storage/shared.js';
 import type {
   CollabDiffSummary,
   CollaborationStorage,
@@ -178,6 +178,14 @@ export class PartyKitDriver implements CollaborationDriver {
 
   async listVersions(docName: string, page?: ListPageOptions): Promise<CollabVersion[]> {
     return this.storage.listVersions(docName, page);
+  }
+
+  renameVersion(
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ): Promise<CollabVersion | null> {
+    return renameVersionIn(this.storage, docName, versionId, label);
   }
 
   countVersions(docName: string): Promise<number> {

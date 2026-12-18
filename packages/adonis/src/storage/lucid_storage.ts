@@ -431,6 +431,34 @@ export class LucidStorage implements CollaborationStorage {
       .ignore();
   }
 
+  async renameVersion(
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ): Promise<CollabVersion | null> {
+    await this.ensure();
+    const knex = await this.knex();
+    // Check existence first: MySQL reports 0 affected rows when the label is
+    // already the same value, which must not turn a valid rename into a 404.
+    const row = await knex
+      .from(this.t('collab_versions'))
+      .select('id', 'created_by', 'seq', 'created_at')
+      .where({ doc_name: docName, id: versionId })
+      .first();
+    if (!row) return null;
+    await knex
+      .from(this.t('collab_versions'))
+      .where({ doc_name: docName, id: versionId })
+      .update({ label });
+    return {
+      id: row.id as string,
+      createdBy: (row.created_by as string | null) ?? null,
+      label,
+      seq: row.seq as number,
+      createdAt: (row.created_at as Date)?.toISOString?.() ?? String(row.created_at),
+    };
+  }
+
   async loadVersionSnapshot(docName: string, versionId: string): Promise<Uint8Array | null> {
     await this.ensure();
     const row = await (await this.knex())

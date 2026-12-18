@@ -63,6 +63,7 @@ export {
   fetchToken,
   listComments,
   listVersions,
+  renameVersion,
   resolveComment,
   restoreVersion,
 } from './rest_client.js';

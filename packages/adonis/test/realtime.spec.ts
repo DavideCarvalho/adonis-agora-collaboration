@@ -191,6 +191,10 @@ function makeManager(overrides: Partial<CollabManagerLike> = {}) {
     async listVersions() {
       return [];
     },
+    async renameVersion({ versionId, label }) {
+      calls.push(`rename-version:${versionId}:${label}`);
+      return { id: versionId, seq: 1, label };
+    },
     async countVersions() {
       return 0;
     },
@@ -351,6 +355,16 @@ describe('routes emit side-channel events only after successful mutations', () =
     );
     await call('POST', '/versions', makeCtx({ body: { docName: DOC, label: 'v' }, user: jane }));
     await call(
+      'PATCH',
+      '/versions/:id',
+      makeCtx({
+        qs: { doc: DOC },
+        params: { id: 'v1' },
+        body: { label: 'renomeada' },
+        user: jane,
+      }),
+    );
+    await call(
       'POST',
       '/versions/restore',
       makeCtx({
@@ -363,6 +377,7 @@ describe('routes emit side-channel events only after successful mutations', () =
       { docName: DOC, resource: 'comments' },
       { docName: DOC, resource: 'comments' },
       { docName: DOC, resource: 'comments' },
+      { docName: DOC, resource: 'versions' },
       { docName: DOC, resource: 'versions' },
       { docName: DOC, resource: 'versions' },
     ]);

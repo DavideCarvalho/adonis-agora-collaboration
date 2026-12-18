@@ -450,6 +450,7 @@ export class CodecStorage implements CollaborationStorage {
     if (!inner.countVersions) delete this.countVersions;
     if (!inner.countComments) delete this.countComments;
     if (!inner.getComment) delete this.getComment;
+    if (!inner.renameVersion) delete this.renameVersion;
   }
 
   async loadDocument(
@@ -500,6 +501,13 @@ export class CodecStorage implements CollaborationStorage {
     });
     await this.inner.saveVersion(docName, version, encoded);
   }
+
+  renameVersion?: (
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ) => Promise<CollabVersion | null> = (docName, versionId, label) =>
+    this.inner.renameVersion!(docName, versionId, label);
 
   async loadVersionSnapshot(docName: string, versionId: string): Promise<Uint8Array | null> {
     const stored = await this.inner.loadVersionSnapshot(docName, versionId);

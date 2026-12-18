@@ -59,6 +59,17 @@ export class InMemoryCollaborationStorage implements CollaborationStorage {
     this.versions.get(docName)!.push({ version, snapshot });
   }
 
+  async renameVersion(
+    docName: string,
+    versionId: string,
+    label: string | null,
+  ): Promise<CollabVersion | null> {
+    const entry = (this.versions.get(docName) ?? []).find((v) => v.version.id === versionId);
+    if (!entry) return null;
+    entry.version = { ...entry.version, label };
+    return { ...entry.version };
+  }
+
   async loadVersionSnapshot(docName: string, versionId: string): Promise<Uint8Array | null> {
     const entry = (this.versions.get(docName) ?? []).find((v) => v.version.id === versionId);
     return entry?.snapshot ?? null;

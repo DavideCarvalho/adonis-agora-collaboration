@@ -98,7 +98,7 @@ Bring your own sync engine by injecting a factory:
 | `useCollabDoc(docName)` | `{ doc: Y.Doc, status: 'connecting'\|'connected'\|'disconnected'\|'error', error }` |
 | `useAwareness(docName)` | `{ peers: CollabPeer[], status }` |
 | `useComments({ docName, space?, sort?, page?, size?, pollMs?, poll?, realtime? })` | `{ comments, meta, loading, error, refresh, create, resolve, remove }` |
-| `useVersions({ docName, sort?, page?, size?, pollMs?, poll?, realtime? })` | `{ versions, meta, loading, error, refresh, create, restore }` |
+| `useVersions({ docName, sort?, page?, size?, pollMs?, poll?, realtime? })` | `{ versions, meta, loading, error, refresh, create, rename, restore }` |
 
 ## License
 

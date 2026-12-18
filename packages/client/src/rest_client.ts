@@ -217,6 +217,23 @@ export function createVersion(
   });
 }
 
+/**
+ * Sets a version's label (`null` clears it). Only the label changes; the
+ * snapshot, `seq` and author are untouched.
+ */
+export function renameVersion(
+  config: CollaborationClientConfig,
+  docName: string,
+  versionId: string,
+  label: string | null,
+) {
+  return collabFetch<import('./types.js').CollabVersion>(
+    config,
+    route(config, `/versions/${encodeURIComponent(versionId)}`),
+    { method: 'PATCH', params: { doc: docName }, body: { label } },
+  );
+}
+
 export function restoreVersion(
   config: CollaborationClientConfig,
   docName: string,

@@ -558,6 +558,38 @@ async function handleCreateVersion(
   return version;
 }
 
+async function handleRenameVersion(
+  ctx: CollabHttpContext,
+  runtime: Runtime,
+  resolveUser: NonNullable<CollabRoutesRuntime['resolveUser']>,
+): Promise<unknown> {
+  const doc = ctx.request.qs().doc as string | undefined;
+  const versionId = String(ctx.params?.id ?? '');
+  const allowed = await guard(ctx, runtime, resolveUser, doc, 'canWrite');
+  if (isDenied(allowed)) return allowed.denied;
+
+  const rawLabel = (ctx.request.body() as { label?: unknown }).label;
+  if (rawLabel !== null && rawLabel !== undefined && typeof rawLabel !== 'string') {
+    return ctx.response.status(400).json({ error: 'label must be a string or null' });
+  }
+  const label = typeof rawLabel === 'string' && rawLabel.trim() !== '' ? rawLabel.trim() : null;
+
+  const manager = await runtime.manager();
+  if (!manager.renameVersion) {
+    return ctx.response.status(501).json({ error: 'renaming versions is not supported' });
+  }
+  const version = await manager.renameVersion({
+    docName: allowed.docName,
+    versionId,
+    label,
+  });
+  if (!version) {
+    return ctx.response.status(404).json({ error: 'version not found' });
+  }
+  await emitChange(runtime, allowed.docName, 'versions');
+  return version;
+}
+
 async function handleRestoreVersion(
   ctx: CollabHttpContext,
   runtime: Runtime,
@@ -778,6 +810,9 @@ export function collaborationRoutes(
       );
       registerRoute(router, 'post', '/versions', (ctx) =>
         handleCreateVersion(ctx, runtime, resolveUser),
+      );
+      registerRoute(router, 'patch', '/versions/:id', (ctx) =>
+        handleRenameVersion(ctx, runtime, resolveUser),
       );
       registerRoute(router, 'post', '/versions/restore', (ctx) =>
         handleRestoreVersion(ctx, runtime, resolveUser),

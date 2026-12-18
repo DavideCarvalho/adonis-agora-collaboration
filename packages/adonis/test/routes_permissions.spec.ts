@@ -196,6 +196,21 @@ describe('REST routes enforce the document permission', () => {
     expect(manager.calls).toEqual([]);
   });
 
+  it('refuses to rename a version without canWrite', async () => {
+    const { manager, find } = await setup({ canRead: true, canWrite: false });
+    const ctx = makeCtx({
+      qs: { doc: DOC },
+      params: { id: 'v1' },
+      body: { label: 'novo nome' },
+      user: jane,
+    });
+
+    await find('PATCH', '/versions/:id').handler(ctx);
+
+    expect(ctx.__responses[0]?.status).toBe(403);
+    expect(manager.calls).toEqual([]);
+  });
+
   it('refuses to restore a version without canWrite', async () => {
     const { manager, find } = await setup({ canRead: true, canWrite: false });
     const ctx = makeCtx({ body: { docName: DOC, versionId: 'v1' }, user: jane });

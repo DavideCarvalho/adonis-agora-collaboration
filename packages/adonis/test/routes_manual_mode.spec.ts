@@ -238,7 +238,7 @@ describe('collaborationRoutes is synchronous', () => {
     });
     result.use();
 
-    expect(routes).toHaveLength(10);
+    expect(routes).toHaveLength(11);
     expect(routes.every((route) => route.inGroup)).toBe(true);
   });
 

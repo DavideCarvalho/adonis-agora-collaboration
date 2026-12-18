@@ -143,7 +143,7 @@ Refresh it with `node ace codegen`, the dev server, tests or build — same life
 
 ## REST endpoints
 
-Ten endpoints ship built-in (token, comments CRUD, versions, binary state) and are **registered automatically** on boot under `/collaboration`.
+Eleven endpoints ship built-in (token, comments CRUD, versions incl. rename/restore, binary state) and are **registered automatically** on boot under `/collaboration`.
 
 Protect them via config — any Adonis middleware or auth guard works:
 

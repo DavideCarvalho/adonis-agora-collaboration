@@ -393,6 +393,7 @@ class in `boot()` even when `routes.enabled` is `false`.
 | `DELETE` | `/comments/:id` | `?doc=` — author or `canWrite` |
 | `GET` | `/versions` | `?doc=&sort=&page=&size=` → `{ data, meta }` — `sort=-seq` for newest first |
 | `POST` | `/versions` | `{ docName, label? }` — `createdBy` is the caller |
+| `PATCH` | `/versions/:id` | `?doc=` · `{ label }` (`null` clears) → updated version |
 | `POST` | `/versions/restore` | `{ docName, versionId }` → `204` |
 | `GET` | `/state` | `?doc=` → `application/octet-stream` |
 | `POST` | `/state` | `?doc=` · raw body · `x-collab-worker-secret` |
@@ -532,6 +533,7 @@ useVersions({ docName, sort?, page?, size?, pollMs?, poll?, realtime? }): {
   error: Error | null
   refresh(): Promise<void>
   create(label?): Promise<CollabVersion>
+  rename(versionId, label: string | null): Promise<void>
   restore(versionId): Promise<void>
 }
 ```

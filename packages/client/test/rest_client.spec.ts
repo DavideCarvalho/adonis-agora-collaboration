@@ -6,6 +6,7 @@ import {
   fetchToken,
   listComments,
   listVersions,
+  renameVersion,
   resolveBaseUrl,
 } from '../src/rest_client.js';
 import type { CollaborationClientConfig } from '../src/types.js';
@@ -76,6 +77,22 @@ describe('rest_client', () => {
     const body = JSON.parse(init.body as string);
     expect(body).toEqual({ docName: 'doc', label: 'antes da revisão' });
     expect(Object.keys(body)).toEqual(['docName', 'label']);
+  });
+
+  it('renameVersion sends PATCH /versions/:id with doc in the query and label in the body', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ id: 'v 1', createdAt: '', createdBy: null, label: 'novo', seq: 1 }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await renameVersion(config, 'doc/1', 'v 1', 'novo');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.app/collaboration/versions/v%201?doc=doc%2F1');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body as string)).toEqual({ label: 'novo' });
   });
 });
 

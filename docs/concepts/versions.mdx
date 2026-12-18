@@ -26,6 +26,9 @@ const version = await manager.createVersion({
 })
 // → { id, seq: 3, label: 'before review', createdBy, createdAt }
 
+const renamed = await manager.renameVersion({ docName, versionId: version.id, label: 'revisão' })
+// → { ...version, label: 'revisão' }   (null clears the label)
+
 const history = await manager.listVersions({ docName })
 const summary = await manager.diffVersions({ docName, aId: history[0].id, bId: version.id })
 // → { added: 12, removed: 4 }
@@ -40,9 +43,10 @@ back to `restoreVersion` and `diffVersions`.
 From the client, the same operations are a hook away:
 
 ```tsx
-const { versions, loading, create, restore, refresh } = useVersions({ docName })
+const { versions, loading, create, rename, restore, refresh } = useVersions({ docName })
 
 await create('before review')
+await rename(versions[0].id, 'revisão da banca')
 await restore(versions[0].id)
 ```
 

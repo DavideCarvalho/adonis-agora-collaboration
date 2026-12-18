@@ -114,6 +114,12 @@ export interface CollabManagerLike {
     size?: number;
     order?: 'asc' | 'desc';
   }): Promise<unknown[]>;
+  /** Sets (or clears, with `null`) a version's label; `null` when not found. */
+  renameVersion?(options: {
+    docName: string;
+    versionId: string;
+    label: string | null;
+  }): Promise<unknown>;
   /** How many versions the document has — the `total` of a version listing. */
   countVersions(options: { docName: string }): Promise<number>;
   restoreVersion(options: {
