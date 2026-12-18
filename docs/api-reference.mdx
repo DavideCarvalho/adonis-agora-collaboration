@@ -436,10 +436,14 @@ CollabDocumentNameFor<'researches/:id/writing'>       // `researches/${string}/w
   initialTokens?={Record<string, CollabTokenInfo>}  // pre-issued, by docName
   prefix?={string}           // default '/collaboration' — match the server's routes.prefix
   realtime?={
-    | { transport: 'transmit'; transmit: TransmitLike; channel?: string; intervalMs?: number }
-    | { transport: 'socket'; socket: SocketLike; channel?: string; intervalMs?: number }
-    | { transport?: 'poll'; intervalMs?: number }
-    | false                  // disable automatic refreshes
+    | true | 'transmit' | 'socket' | 'poll' | false
+    | {
+        transport?: 'transmit' | 'socket' | 'poll' | false
+        transmit?: TransmitLike
+        socket?: SocketLike
+        channel?: string
+        intervalMs?: number
+      }
   }
 />
 ```
@@ -447,12 +451,13 @@ CollabDocumentNameFor<'researches/:id/writing'>       // `researches/${string}/w
 `TransmitLike` has `subscription(channel)` returning an object with `create()`, `onMessage(handler)`
 and `delete()`. `SocketLike` has `channel(name)` returning an object with `listen(event, handler)`,
 `subscribe()` and optional `unsubscribe()` / `stopListening()`. Both are structural types — the
-package never imports either client. Omitted `realtime` polls every 30 s; subscribe failures fall
-back to polling.
+package never imports either client. Omitted `realtime` polls every 30 s; `realtime={false}`
+disables automatic refreshes; `{ transmit }` / `{ socket }` infers the push transport. The provider
+configuration is all `useComments`/`useVersions` need — there is no separate realtime hook to call.
+Subscribe failures fall back to polling.
 
-Also exported: `useCollabRealtime` / `createCollabRealtime` for custom consumers (subscribe to
-`comments`, `versions` or `presence` payloads), plus `TransmitLike`, `SocketLike`,
-`CollabRealtimePayload` and `normalizeClientRealtime`.
+Also exported: `TransmitLike`, `SocketLike`, `CollabRealtimeConfig`, `CollaborationClientRealtime`
+and `CollabRealtimePayload`.
 
 `initialTokens` carries tokens the server issued while rendering the page
 (`issueCollaborationToken`), keyed by document name. Each is used for that document's **first**

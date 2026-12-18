@@ -135,13 +135,13 @@ export interface CollaborationClientConfig {
    */
   prefix?: string | undefined;
   /**
-   * Side-channel for comments/versions/presence updates. Inject the client
-   * instance explicitly: `{ transport: 'transmit', transmit }` or
-   * `{ transport: 'socket', socket }`. Omitted or `{ transport: 'poll' }`
-   * refreshes by polling every 30 s (configurable via `intervalMs`);
-   * `false` disables automatic refreshes entirely.
+   * Side-channel for comments/versions/presence updates, with the same shapes
+   * as flags: omitted or `'poll'` refreshes by polling every 30 s;
+   * `realtime={false}` disables automatic refreshes; `'transmit'`/`'socket'`
+   * (or `{ transmit }` / `{ socket }`) selects the push client injected here;
+   * `{ transport, transmit?, socket?, channel?, intervalMs? }` customizes it.
    */
-  realtime?: CollaborationClientRealtime | false | undefined;
+  realtime?: CollaborationClientRealtime | undefined;
 }
 
 /**

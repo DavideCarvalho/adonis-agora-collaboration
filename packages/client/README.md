@@ -66,18 +66,22 @@ function Writing({ docName }: { docName: string }) {
 
 ## Live comments and versions
 
-Inject your Transmit or Socket client into the provider (the package only uses structural types):
+Realtime is configured in one place — the provider — with the same shapes as flags (the package only
+uses structural types for the optional clients):
 
 ```tsx
-<CollaborationProvider realtime={{ transport: 'transmit', transmit }}>
+<CollaborationProvider realtime={{ transmit }}>
   <App />
 </CollaborationProvider>
 
-// or: realtime={{ transport: 'socket', socket }}
-// omitted → polling every 30 s; realtime={false} disables automatic refreshes
+// or: realtime={{ socket }} — or 'transmit' / 'socket' with { transmit } / { socket }
+// omitted / 'poll' → polling every 30 s; realtime={false} disables automatic refreshes
 ```
 
-Hooks accept `pollMs`, `poll: false` (push only) and `realtime: false` / `realtime: { intervalMs }`. A subscribe failure degrades to polling. `useCollabRealtime` / `createCollabRealtime` are exported for custom payloads (`comments`, `versions`, `presence`).
+`useComments` and `useVersions` need no extra hook: they follow the provider configuration and switch
+between push and polling automatically. They also accept `pollMs`, `poll: false` (push only) and
+`realtime: false` / `realtime: { intervalMs }` for per-hook overrides. A subscribe failure degrades to
+polling.
 
 ## Custom transport
 
@@ -95,7 +99,6 @@ Bring your own sync engine by injecting a factory:
 | `useAwareness(docName)` | `{ peers: CollabPeer[], status }` |
 | `useComments({ docName, space?, sort?, page?, size?, pollMs?, poll?, realtime? })` | `{ comments, meta, loading, error, refresh, create, resolve, remove }` |
 | `useVersions({ docName, sort?, page?, size?, pollMs?, poll?, realtime? })` | `{ versions, meta, loading, error, refresh, create, restore }` |
-| `useCollabRealtime({ docName, resource, onChange, realtime?, channel?, intervalMs?, poll?, enabled? })` | subscribes to side-channel payloads; returns nothing |
 
 ## License
 

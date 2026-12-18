@@ -188,26 +188,30 @@ the provider still builds the broadcaster and the routes notify through the mana
 provider at all, pass `notify` to `collaborationRoutes` (or configure the app container so the
 broadcaster can be resolved lazily) — otherwise clients fall back to polling.
 
-On the client, inject the transport client into `<CollaborationProvider>`:
+On the client, inject the transport client into `<CollaborationProvider>` — the same configuration
+drives every hook, just like flags; `useComments` and `useVersions` stay unchanged:
 
 ```tsx
 import { transmit } from '~/transmit' // your configured @adonisjs/transmit-client instance
 
-<CollaborationProvider realtime={{ transport: 'transmit', transmit }}>
+<CollaborationProvider realtime={{ transmit }}>
   <App />
 </CollaborationProvider>
 
 // or a @adonisjs/socket client
-<CollaborationProvider realtime={{ transport: 'socket', socket }}>
+<CollaborationProvider realtime={{ socket }}>
   <App />
 </CollaborationProvider>
 ```
 
-Omitted `realtime` means polling every 30 s. `{ transport: 'poll', intervalMs: 30_000 }` polls on a
-custom interval; `realtime={false}` disables automatic refreshes entirely. Each hook also accepts
-`pollMs`, `poll: false` (keep push, drop polling fallback), and `realtime: false` or
-`realtime: { intervalMs }` for a per-hook override. A subscribe failure on Transmit or Socket
-degrades that hook to the polling timer.
+The provider `realtime` prop accepts the same shapes as flags: omitted or `'poll'` polls every 30 s;
+`{ transport: 'poll', intervalMs: 30_000 }` polls on a custom interval; `realtime={false}` disables
+automatic refreshes entirely; `true` / `'transmit'` / `{ transport: 'transmit', transmit }` selects
+Transmit; `'socket'` / `{ transport: 'socket', socket }` selects Socket; an object without
+`transport` infers it from `transmit` or `socket`. Each hook also accepts `pollMs`, `poll: false`
+(keep push, drop polling fallback), and `realtime: false` or `realtime: { intervalMs }` for a
+per-hook override. A subscribe failure on Transmit or Socket degrades that hook to the polling
+timer.
 
 ```tsx
 const comments = useComments({ docName, space: 'text', pollMs: 15_000 })
@@ -215,9 +219,8 @@ const versions = useVersions({ docName, poll: false }) // push only
 ```
 
 `useComments` and `useVersions` subscribe to `comments` and `versions` respectively. The `presence`
-resource is available on the same channel for custom consumers through `useCollabRealtime` /
-`createCollabRealtime` (exported with `TransmitLike` and `SocketLike`) — there is no built-in
-presence roster hook; `useAwareness` remains the live peer list inside the editor, and the server's
+resource travels on the same channel as `{ docName, resource: 'presence' }`; there is no built-in
+presence roster hook — `useAwareness` remains the live peer list inside the editor, and the server's
 `listPresence` answers the cross-instance roster.
 
 ## Errors

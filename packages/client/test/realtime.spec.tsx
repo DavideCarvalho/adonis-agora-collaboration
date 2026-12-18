@@ -337,6 +337,41 @@ function makeWrapper(realtime?: Parameters<typeof CollaborationProvider>[0]['rea
 }
 
 describe('hooks react to realtime notifications', () => {
+  it('infers transmit/socket from { transmit } / { socket } provider config like flags', async () => {
+    const fake = makeTransmit();
+    const { wrapper, listCalls } = makeWrapper({ transmit: fake.transmit });
+    const { result } = renderHook(() => useComments({ docName: 'docs/9' }), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await flush();
+    expect(fake.channels).toEqual(['collaboration']);
+    const initial = listCalls('/comments');
+    await act(async () => {
+      fake.emit({ docName: 'docs/9', resource: 'comments' });
+      await flush();
+    });
+    await waitFor(() => expect(listCalls('/comments')).toBeGreaterThan(initial));
+
+    const socketFake = makeSocket();
+    const second = makeWrapper({ socket: socketFake.socket });
+    const { result: versionsResult } = renderHook(() => useVersions({ docName: 'docs/9' }), {
+      wrapper: second.wrapper,
+    });
+    await waitFor(() => expect(versionsResult.current.loading).toBe(false));
+    await flush();
+    expect(socketFake.listened).toHaveLength(1);
+  });
+
+  it('keeps polling when a string transport has no injected client', async () => {
+    const { wrapper, listCalls } = makeWrapper('transmit');
+    const { result } = renderHook(
+      () => useComments({ docName: 'docs/9', realtime: { intervalMs: 10 } }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const initial = listCalls('/comments');
+    await waitFor(() => expect(listCalls('/comments')).toBeGreaterThan(initial));
+  });
+
   it('useComments refreshes on matching comments events only', async () => {
     const fake = makeTransmit();
     const { wrapper, listCalls } = makeWrapper({

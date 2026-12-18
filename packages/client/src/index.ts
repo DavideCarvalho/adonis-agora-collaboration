@@ -42,28 +42,16 @@ export {
 } from './pre_issued_token.js';
 export type {
   CollaborationClientRealtime,
-  CollabPollRealtimeConfig,
-  CollabRealtimeOptions,
+  CollabRealtimeConfig,
   CollabRealtimePayload,
   CollabRealtimeResource,
-  CollabSocketRealtimeConfig,
-  CollabTransmitRealtimeConfig,
-  NormalizedClientRealtime,
+  CollabRealtimeTransport,
   RealtimeResource,
   RealtimeTransport,
   SocketChannelLike,
   SocketLike,
   TransmitLike,
   TransmitSubscriptionLike,
-  UseCollabRealtimeOptions,
-} from './realtime.js';
-export {
-  COLLAB_REALTIME_CHANGED_EVENT,
-  createCollabRealtime,
-  DEFAULT_COLLAB_POLL_INTERVAL_MS,
-  DEFAULT_COLLAB_REALTIME_CHANNEL,
-  normalizeClientRealtime,
-  useCollabRealtime,
 } from './realtime.js';
 export {
   CollabRestError,

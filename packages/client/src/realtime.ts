@@ -40,31 +40,35 @@ export interface SocketLike {
   onStateChange?(handler: (state: string) => void): (() => void) | undefined;
 }
 
-export interface CollabTransmitRealtimeConfig {
-  transport: 'transmit';
-  transmit: TransmitLike;
+export interface CollabRealtimeConfig {
+  /** Push transport. Omitted: inferred from the injected client (`transmit`/`socket`). */
+  transport?: CollabRealtimeTransport | 'poll' | false | undefined;
+  /** Injected `@adonisjs/transmit-client`-like client. */
+  transmit?: TransmitLike | undefined;
+  /** Injected `@adonisjs/socket/client`-like client. */
+  socket?: SocketLike | undefined;
   channel?: string | undefined;
   intervalMs?: number | undefined;
 }
 
-export interface CollabSocketRealtimeConfig {
-  transport: 'socket';
-  socket: SocketLike;
-  channel?: string | undefined;
-  intervalMs?: number | undefined;
-}
-
-export interface CollabPollRealtimeConfig {
-  transport?: 'poll' | undefined;
-  channel?: string | undefined;
-  intervalMs?: number | undefined;
-}
-
-/** `realtime` prop of `<CollaborationProvider>`; `false` disables polling too. */
+/**
+ * `realtime` prop of `<CollaborationProvider>`, mirroring `@adonis-agora/flags-react`:
+ *
+ * - omitted / `undefined` → HTTP polling every 30 s;
+ * - `false` → disables automatic refreshes entirely;
+ * - `true` / `'transmit'` → Transmit push when a `transmit` client is injected;
+ * - `'socket'` → Socket push when a `socket` client is injected;
+ * - `'poll'` → HTTP polling only;
+ * - object → `{ transport?, transmit?, socket?, channel?, intervalMs? }`; an omitted
+ *   `transport` is inferred from `transmit` or `socket`.
+ *
+ * Missing or failing push transports degrade to polling.
+ */
 export type CollaborationClientRealtime =
-  | CollabTransmitRealtimeConfig
-  | CollabSocketRealtimeConfig
-  | CollabPollRealtimeConfig;
+  | boolean
+  | CollabRealtimeTransport
+  | 'poll'
+  | CollabRealtimeConfig;
 
 export type CollabRealtimeResource = 'comments' | 'versions' | 'presence';
 
@@ -86,28 +90,40 @@ export interface NormalizedClientRealtime {
 }
 
 export function normalizeClientRealtime(
-  config: CollaborationClientRealtime | false | undefined,
+  config: CollaborationClientRealtime | undefined,
 ): NormalizedClientRealtime {
   const defaults: NormalizedClientRealtime = {
     mode: 'poll',
     channel: DEFAULT_COLLAB_REALTIME_CHANNEL,
     intervalMs: DEFAULT_COLLAB_POLL_INTERVAL_MS,
   };
-  if (config === false) return { ...defaults, mode: 'off' };
   if (config === undefined) return defaults;
+  if (config === false) return { ...defaults, mode: 'off' };
+  if (config === true) return { ...defaults, mode: 'transmit' };
+  if (typeof config === 'string') {
+    return config === 'transmit' || config === 'socket' ? { ...defaults, mode: config } : defaults;
+  }
   if (typeof config !== 'object' || config === null) return defaults;
 
   const channel = config.channel || DEFAULT_COLLAB_REALTIME_CHANNEL;
   const intervalMs = config.intervalMs ?? DEFAULT_COLLAB_POLL_INTERVAL_MS;
-  if (config.transport === 'transmit') {
-    if (!config.transmit) return { ...defaults, channel, intervalMs, mode: 'poll' };
-    return { mode: 'transmit', transmit: config.transmit, channel, intervalMs };
+  const base = { channel, intervalMs };
+  const requested = config.transport;
+
+  if (requested === false || requested === 'poll') return { ...defaults, ...base, mode: 'poll' };
+  if (requested === 'transmit') {
+    return config.transmit
+      ? { mode: 'transmit', transmit: config.transmit, ...base }
+      : { ...defaults, ...base, mode: 'poll' };
   }
-  if (config.transport === 'socket') {
-    if (!config.socket) return { ...defaults, channel, intervalMs, mode: 'poll' };
-    return { mode: 'socket', socket: config.socket, channel, intervalMs };
+  if (requested === 'socket') {
+    return config.socket
+      ? { mode: 'socket', socket: config.socket, ...base }
+      : { ...defaults, ...base, mode: 'poll' };
   }
-  return { ...defaults, channel, intervalMs, mode: 'poll' };
+  if (config.transmit) return { mode: 'transmit', transmit: config.transmit, ...base };
+  if (config.socket) return { mode: 'socket', socket: config.socket, ...base };
+  return { ...defaults, ...base, mode: 'poll' };
 }
 
 interface HubEntry {
@@ -369,7 +385,7 @@ export interface CollabRealtimeOptions {
   resource: CollabRealtimeResource | CollabRealtimeResource[];
   onChange: (payload: CollabRealtimePayload) => void;
   /** Provider-level injected realtime config. Omitted means HTTP polling. */
-  realtime?: CollaborationClientRealtime | false | undefined;
+  realtime?: CollaborationClientRealtime | undefined;
   /** Channel override; defaults to config.channel or `collaboration`. */
   channel?: string | undefined;
   /** Polling/fallback interval override (ms); default 30000. */
@@ -478,7 +494,7 @@ export interface UseCollabRealtimeOptions {
   docName: string;
   resource: CollabRealtimeResource | CollabRealtimeResource[];
   onChange: (payload: CollabRealtimePayload) => void;
-  realtime?: CollaborationClientRealtime | false | undefined;
+  realtime?: CollaborationClientRealtime | undefined;
   channel?: string | undefined;
   intervalMs?: number | undefined;
   poll?: boolean | undefined;
@@ -491,52 +507,29 @@ export function useCollabRealtime(options: UseCollabRealtimeOptions): void {
   onChangeRef.current = options.onChange;
 
   const { docName, resource, realtime, poll, enabled } = options;
-  const mode =
-    realtime === false ? 'off' : realtime === undefined ? 'poll' : (realtime.transport ?? 'poll');
-  const transmit =
-    realtime && typeof realtime === 'object' && realtime.transport === 'transmit'
-      ? realtime.transmit
-      : undefined;
-  const socket =
-    realtime && typeof realtime === 'object' && realtime.transport === 'socket'
-      ? realtime.socket
-      : undefined;
-  const configChannel = realtime && typeof realtime === 'object' ? realtime.channel : undefined;
-  const configInterval = realtime && typeof realtime === 'object' ? realtime.intervalMs : undefined;
-  const channel = options.channel ?? configChannel;
-  const intervalMs = options.intervalMs ?? configInterval;
+  const normalized = normalizeClientRealtime(realtime);
+  const mode = normalized.mode;
+  const transmit = normalized.transmit;
+  const socket = normalized.socket;
+  const channel = options.channel ?? normalized.channel;
+  const intervalMs = options.intervalMs ?? normalized.intervalMs;
   const resourceKey = Array.isArray(resource) ? resource.join(',') : resource;
 
   useEffect(() => {
     if (enabled === false || mode === 'off') return;
     const resources = resourceKey.split(',') as CollabRealtimeResource[];
-    const realtimeConfig: CollaborationClientRealtime | false =
+    const realtimeConfig: CollabRealtimeConfig =
       mode === 'transmit' && transmit
-        ? {
-            transport: 'transmit',
-            transmit,
-            ...(channel !== undefined ? { channel } : {}),
-            ...(intervalMs !== undefined ? { intervalMs } : {}),
-          }
+        ? { transport: 'transmit', transmit, channel, intervalMs }
         : mode === 'socket' && socket
-          ? {
-              transport: 'socket',
-              socket,
-              ...(channel !== undefined ? { channel } : {}),
-              ...(intervalMs !== undefined ? { intervalMs } : {}),
-            }
-          : {
-              transport: 'poll',
-              ...(channel !== undefined ? { channel } : {}),
-              ...(intervalMs !== undefined ? { intervalMs } : {}),
-            };
+          ? { transport: 'socket', socket, channel, intervalMs }
+          : { transport: 'poll', channel, intervalMs };
     return createCollabRealtime({
       docName,
       resource: resources,
       realtime: realtimeConfig,
-      ...(intervalMs !== undefined ? { intervalMs } : {}),
+      intervalMs,
       ...(poll !== undefined ? { poll } : {}),
-      ...(enabled !== undefined ? { enabled } : {}),
       onChange: (payload) => onChangeRef.current(payload),
     });
   }, [enabled, docName, poll, mode, transmit, socket, channel, intervalMs, resourceKey]);
