@@ -275,9 +275,11 @@ That is the enforcement working; what is missing is the UI. Gate the editor on t
 
 ## Comments do not appear for another user
 
-They are REST-backed and **not live** — they load on mount and on `refresh()`. Trigger a refresh
-from whatever signal you already have; see
-[Comments & versions](/docs/collaboration/client/comments-and-versions).
+They are REST-backed and auto-refresh from the realtime side channel (Transmit/Socket) or the
+polling fallback (30 s by default); a manual `refresh()` still works. Check that the provider has a
+`realtime` client injected (or that the server's `realtime` config could load its optional peer —
+look for the `[@adonis-agora/collaboration]` warning), and see
+[Comments & versions](/docs/collaboration/client/comments-and-versions#live-updates-push-or-polling).
 
 ## Column-not-found errors from the storage
 

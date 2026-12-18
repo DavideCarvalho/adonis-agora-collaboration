@@ -82,6 +82,12 @@ export default defineConfig({
 
 That `authorize` is a placeholder — the next step replaces it with something real.
 
+Comments and versions work over REST out of the box and poll every 30 s. To push updates instead,
+add `realtime: 'transmit'` (with `@adonisjs/transmit` installed) or `realtime: 'socket'` (with
+`@adonisjs/socket` and its provider) to this config and inject the matching client into
+`<CollaborationProvider realtime={...}>`. Leaving it omitted keeps polling. See
+[Comments & versions](/docs/collaboration/client/comments-and-versions#live-updates-push-or-polling).
+
 </Step>
 
 <Step title="Authorize a document">

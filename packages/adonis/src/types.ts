@@ -7,6 +7,8 @@
  * behind the interfaces — the app only consumes `CollaborationManager`.
  */
 
+import type { RealtimeConfig } from './realtime.js';
+
 /**
  * Underlying CRDT engine.
  *
@@ -340,6 +342,12 @@ export interface CollaborationConfig {
   tokenSecret?: string;
   /** Redis for cross-instance presence (optional in single-instance dev). */
   redis?: { url: string };
+  /**
+   * Push side-channel for comments/versions/presence changes. Omitted or
+   * `false` means clients poll over HTTP; `'transmit'`/`'socket'` select an
+   * optional peer. The document CRDT sync transport is unaffected.
+   */
+  realtime?: RealtimeConfig;
   /** Edge sync via PartyKit (required when engine = 'partykit'). */
   partykit?: PartyKitConfig;
   /** WS port/path when embedded in the Adonis HTTP server. */

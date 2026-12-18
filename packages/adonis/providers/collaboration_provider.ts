@@ -7,6 +7,13 @@ import {
   partyKitWorkerStubStatus,
 } from '../src/drivers/partykit/worker_stub.js';
 import { type CollabLogger, setCollaborationLogger } from '../src/observability.js';
+import {
+  type ContainerLike,
+  createRealtimeBroadcaster,
+  normalizeRealtime,
+  type RealtimeBroadcaster,
+  type RealtimePayload,
+} from '../src/realtime.js';
 import { collaborationRoutes } from '../src/routes.js';
 import { setBootedApp } from '../src/services/booted_app.js';
 import { RedisPresenceStore } from '../src/services/presence_service.js';
@@ -37,6 +44,7 @@ import type { CollaborationConfig } from '../src/types.js';
  */
 export default class CollaborationServiceProvider {
   private config?: CollaborationAppConfig;
+  private broadcaster: RealtimeBroadcaster | null = null;
 
   constructor(protected app: ApplicationService) {}
 
@@ -56,7 +64,26 @@ export default class CollaborationServiceProvider {
           ? new RedisPresenceStore(new Redis(config.redisUrl))
           : undefined;
 
-      return new CollaborationManager(managerConfigFrom(config), presenceStore);
+      const manager = new CollaborationManager(managerConfigFrom(config), presenceStore);
+      manager.setRealtimeBroadcaster(this.broadcaster);
+      return manager;
+    });
+  }
+
+  /**
+   * Builds the configured side-channel broadcaster once, before the routes
+   * commit. Socket mode registers the library's own channel class here; when
+   * the optional peer or its container binding is missing, the broadcaster
+   * warns once and returns null so clients keep polling and REST keeps
+   * working.
+   */
+  async #setupRealtime(): Promise<void> {
+    const normalized = normalizeRealtime(this.config?.realtime);
+    if (!normalized.transport) return;
+    const env = (this.app.getEnvironment?.() as string | undefined) ?? 'web';
+    if (env === 'console' || env === 'repl') return;
+    this.broadcaster = await createRealtimeBroadcaster(normalized, {
+      container: this.app.container as unknown as ContainerLike,
     });
   }
 
@@ -76,6 +103,10 @@ export default class CollaborationServiceProvider {
     // fails the boot here rather than on the first document. Reads the
     // connection config only; no query is sent.
     await lucidStorageOf(this.config?.storage)?.assertSchemaSupported();
+
+    // Side channel is independent of the REST routes: manual mode still gets
+    // the broadcaster through the manager / app config.
+    await this.#setupRealtime();
 
     // Auto-register built-in REST endpoints unless explicitly disabled.
     const routes = this.config?.routes;
@@ -97,6 +128,9 @@ export default class CollaborationServiceProvider {
       authorize: async (ctx, docName) => {
         const manager = await this.app.container.make(CollaborationManager);
         return manager.authorize(ctx, docName);
+      },
+      notify: (payload: RealtimePayload) => {
+        this.broadcaster?.publish(payload);
       },
     };
     if (routes?.prefix !== undefined) runtimeOptions.prefix = routes.prefix;
@@ -155,6 +189,7 @@ export default class CollaborationServiceProvider {
 
   async shutdown() {
     setCollaborationLogger(undefined);
+    this.broadcaster = null;
     const manager = await this.app.container.make(CollaborationManager);
     await manager.close();
   }

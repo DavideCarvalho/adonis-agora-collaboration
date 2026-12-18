@@ -60,6 +60,29 @@ The Automerge driver broadcasts to the sockets its own process holds. There is n
 fan-out, so Automerge documents need one instance or sticky routing that genuinely guarantees one.
 </Callout>
 
+## Realtime side channel for comments, versions and presence
+
+The CRDT document sync above is independent from the comments/versions/presence side channel.
+Without configuration, clients poll REST every 30 s. To push value-free `{ docName, resource }`
+notifications instead:
+
+```ts title="config/collaboration.ts"
+realtime: 'transmit', // or 'socket'
+```
+
+- **Transmit (SSE):** install the optional peer `@adonisjs/transmit` and register its provider.
+- **Socket (WebSocket channels):** install `@adonisjs/socket`, register `@adonisjs/socket/provider`,
+  and configure `config/socket.ts`. The library registers its own channel class on the socket
+  router during boot; `@adonisjs/socket` still requires the app's generated channel manifest
+  (`#generated/socket_channels`) at boot. Use `realtime: { transport: 'socket', middleware: [...] }`
+  to attach subscription middleware (for example authentication) to the shared channel.
+
+If the selected peer or container binding is missing, the server warns once with
+`[@adonis-agora/collaboration]` and degrades to polling; REST writes keep working. The shared channel
+is `collaboration` by default and its payload carries no comment body, version label or document
+content — only `docName` and `resource`. The CRDT sync path (Yjs/Hocuspocus, Automerge, PartyKit) is
+unchanged.
+
 ## Tune the debounce as a data-loss budget
 
 `debounce` (default 2000 ms) is the quiet period before the document is flushed to storage. It is

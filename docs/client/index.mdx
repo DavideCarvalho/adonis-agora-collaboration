@@ -35,6 +35,7 @@ import { CollaborationProvider } from '@adonis-agora/collaboration-client'
 | `createTransport` | override the transport factory — tests, or an engine of your own |
 | `fetchImpl` | override `fetch` — tests and SSR |
 | `prefix` | where the collaboration routes are mounted. Default `/collaboration`; set it to the server's `routes.prefix` when you change that |
+| `realtime` | side-channel for comments/versions/presence: `{ transport: 'transmit', transmit }`, `{ transport: 'socket', socket }`, `{ transport: 'poll', intervalMs }`, or `false` to disable auto-refresh. Omitted means polling every 30 s |
 
 The provider's real job is holding the **session map**: one `DocSession` per document name, each
 owning a `Y.Doc`, a transport and a reconnect loop. Sessions are created on demand and
@@ -59,10 +60,11 @@ every route change starts from scratch. Put it in the layout.
 | `useComments` | `comments`, `create`, `resolve`, `remove`, `refresh` | REST |
 | `useVersions` | `versions`, `create`, `restore`, `refresh` | REST |
 
-Two things follow from that last column. The REST-backed hooks **keep working while the socket is
-down** — they open no session at all, so a page with no editor on it can list a document's comments
-— and they are **not live**: new comments appear on `refresh()`, not the instant someone else posts
-one.
+Two things follow from that last column. The REST-backed hooks **keep working while the CRDT socket
+is down** — they open no document session, so a page with no editor on it can list a document's
+comments — and they auto-refresh on a configurable side channel: Transmit/SSE or Socket when you
+inject a client via the provider's `realtime` prop, or HTTP polling (30 s default) otherwise. See
+[Comments & versions](/docs/collaboration/client/comments-and-versions#live-updates-push-or-polling).
 
 ## Picking a document hook
 

@@ -1,6 +1,7 @@
 import type { OffsetPageMeta } from '@adonis-agora/filter-client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCollaborationContext } from '../context.js';
+import { useCollabRealtime } from '../realtime.js';
 import {
   createComment as apiCreateComment,
   deleteComment as apiDeleteComment,
@@ -11,6 +12,15 @@ import type { CollabComment, CollabCommentListOptions } from '../types.js';
 
 export interface UseCommentsOptions extends CollabCommentListOptions {
   docName: string;
+  /** Polling fallback interval in ms. Default 30000 (or provider `realtime.intervalMs`). */
+  pollMs?: number | undefined;
+  /** Set `false` to disable polling fallback (push transport may still be used). */
+  poll?: boolean | undefined;
+  /**
+   * `false` disables automatic realtime/polling refreshes; `{ intervalMs }`
+   * overrides the polling interval for this hook.
+   */
+  realtime?: false | { intervalMs?: number | undefined } | undefined;
 }
 
 export interface UseCommentsResult {
@@ -38,7 +48,7 @@ export interface UseCommentsResult {
  * ```
  */
 export function useComments(options: UseCommentsOptions): UseCommentsResult {
-  const { docName, space, page, size, sort } = options;
+  const { docName, space, page, size, sort, pollMs, poll, realtime } = options;
   const context = useCollaborationContext();
   const config = context.getConfig();
 
@@ -80,6 +90,22 @@ export function useComments(options: UseCommentsOptions): UseCommentsResult {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const realtimeInterval =
+    realtime && typeof realtime === 'object' ? realtime.intervalMs : undefined;
+  const configInterval =
+    config.realtime && typeof config.realtime === 'object' ? config.realtime.intervalMs : undefined;
+  useCollabRealtime({
+    docName,
+    resource: 'comments',
+    realtime: config.realtime,
+    intervalMs: pollMs ?? realtimeInterval ?? configInterval,
+    poll,
+    enabled: realtime !== false,
+    onChange: () => {
+      void refresh();
+    },
+  });
 
   const create = useCallback<UseCommentsResult['create']>(
     async (input) => {

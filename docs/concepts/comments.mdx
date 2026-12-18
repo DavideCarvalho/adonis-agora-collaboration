@@ -107,10 +107,11 @@ deliberately does not, and the reasons compound:
   session at all — the WebSocket can be reconnecting, or absent entirely, and the comment sidebar
   still loads.
 
-The trade is that comments are **not live**: a new comment from someone else appears when you
-`refresh()`, not the instant they post it. If you want them live, the idiomatic move is to trigger a
-`refresh()` off a signal you already have — a poll, an SSE stream, or a flag flipped in the shared
-document.
+Comments are not stored in the CRDT, but the client hooks can still be live: the server publishes a
+value-free `{ docName, resource: 'comments' }` notification over the configured realtime side
+channel (Transmit or Socket), and `useComments` refetches over REST; with no push transport it polls
+every 30 s. The CRDT document sync transport is unchanged. See
+[Comments & versions](/docs/collaboration/client/comments-and-versions#live-updates-push-or-polling).
 
 <Callout title="The author is the authenticated user">
 The built-in routes resolve the caller and check `canComment` before writing, and they attribute the

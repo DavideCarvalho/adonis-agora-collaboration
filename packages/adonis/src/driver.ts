@@ -158,6 +158,8 @@ export interface SelfHostedDriverOptions {
   debounce?: number;
   /** Alimenta presença server-side (cross-instance) no connect/disconnect. */
   presence?: PresenceService;
+  /** Optional side-channel hook fired after a successful presence join/leave. */
+  onPresenceChange?: (docName: string, action: 'join' | 'leave') => void;
   /**
    * Initial content for a document the storage has never stored — the manager
    * resolves it from the matching `documents` declaration's `load`. The driver

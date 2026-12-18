@@ -4,6 +4,7 @@
  */
 import type * as AwarenessProtocol from 'y-protocols/awareness.js';
 import type * as Y from 'yjs';
+import type { CollaborationClientRealtime } from './realtime.js';
 
 /** Estado da conexão WebSocket com o sync engine. */
 export type CollabStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -133,6 +134,14 @@ export interface CollaborationClientConfig {
    * changed (e.g. `/api/collab`).
    */
   prefix?: string | undefined;
+  /**
+   * Side-channel for comments/versions/presence updates. Inject the client
+   * instance explicitly: `{ transport: 'transmit', transmit }` or
+   * `{ transport: 'socket', socket }`. Omitted or `{ transport: 'poll' }`
+   * refreshes by polling every 30 s (configurable via `intervalMs`);
+   * `false` disables automatic refreshes entirely.
+   */
+  realtime?: CollaborationClientRealtime | false | undefined;
 }
 
 /**

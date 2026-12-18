@@ -1,5 +1,6 @@
 import type { CollabDocumentDeclaration, DocumentParams } from './documents.js';
 import type { ResolveUserFn } from './http/types.js';
+import type { RealtimeConfig } from './realtime.js';
 import { collaborationStackUses, describeStackUse } from './stack.js';
 import type { CollaborationConfig, PartyKitConfig } from './types.js';
 
@@ -27,6 +28,13 @@ export type CollaborationAppConfig = {
   storage?: CollaborationConfig['storage'];
   /** Required when engine = 'partykit' (edge sync). */
   partykit?: PartyKitConfig;
+  /**
+   * Push side-channel for comments/versions/presence changes. Omitted or
+   * `false` means clients poll over HTTP; `true` selects `@adonisjs/transmit`;
+   * `'transmit'` / `'socket'` select that optional peer. The document CRDT
+   * sync transport is unaffected.
+   */
+  realtime?: RealtimeConfig;
   /**
    * Built-in REST endpoints. Registered automatically by the provider
    * unless `enabled: false` — then call `collaborationRoutes(router)`

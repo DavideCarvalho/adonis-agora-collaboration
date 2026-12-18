@@ -1,4 +1,5 @@
 import type { AuthorizeFn } from '../auth/token.js';
+import type { RealtimePayload } from '../realtime.js';
 import type { CollabPermission } from '../types.js';
 
 /**
@@ -96,6 +97,11 @@ export interface CollabManagerLike {
    * naming the cause.
    */
   tokenSecret?(): Promise<string>;
+  /**
+   * Optional side-channel notification hook. The real manager publishes on the
+   * configured realtime transport when one is installed; fakes may omit it.
+   */
+  notify?(payload: RealtimePayload): boolean | undefined;
   getDocumentState(options: { docName: string }): Promise<Uint8Array>;
   createVersion(options: {
     docName: string;
@@ -146,6 +152,12 @@ export interface CollabRoutesRuntime {
   authorize?: AuthorizeFn;
   /** Manager accessor; defaults to the booted container singleton. */
   manager?: CollabManagerLike | (() => Promise<CollabManagerLike> | CollabManagerLike);
+  /**
+   * Optional side-channel notifier. The provider wires this from config;
+   * manual mode falls back to `manager.notify` and then to lazily building
+   * the broadcaster from `config/collaboration.ts` and the app container.
+   */
+  notify?: (payload: RealtimePayload) => void | Promise<void>;
   engine?: string;
   /** WS path of the embedded Hocuspocus server (default '/collaboration'). */
   path?: string;

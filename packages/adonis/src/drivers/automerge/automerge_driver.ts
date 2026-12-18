@@ -303,6 +303,7 @@ export class AutomergeDriver implements CollaborationDriver {
             userId: ctx.userId,
             ...(ctx.user?.name ? { name: ctx.user.name } : {}),
           });
+          if (this.options.presence) this.options.onPresenceChange?.(docName, 'join');
           if (ws.readyState !== ws.OPEN) {
             // Closed during the join: the entry it wrote is owed a leave.
             this.leaveIfLast(docName, joinedRoom, ctx.userId);
@@ -358,9 +359,20 @@ export class AutomergeDriver implements CollaborationDriver {
   /** Removes `userId` from the roster unless another of their sockets is still in the room. */
   private leaveIfLast(docName: string, room: Room, userId: string): void {
     if (room.users.has(userId)) return;
-    this.options.presence?.leave(docName, userId).catch((error: unknown) => {
-      reportCollaborationError({ scope: 'transport', operation: 'presence.leave', docName, error });
-    });
+    const leaving = this.options.presence?.leave(docName, userId);
+    if (leaving) {
+      leaving.then(
+        () => this.options.onPresenceChange?.(docName, 'leave'),
+        (error: unknown) => {
+          reportCollaborationError({
+            scope: 'transport',
+            operation: 'presence.leave',
+            docName,
+            error,
+          });
+        },
+      );
+    }
   }
 
   /**

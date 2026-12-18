@@ -60,6 +60,23 @@ Two optional hooks for apps that own a room's durable state themselves. Both app
 }
 ```
 
+### Realtime side channel (comments, versions, presence)
+
+The CRDT sync transport is unchanged. Comments/versions/presence notifications can be pushed over an optional peer:
+
+```ts
+// config/collaboration.ts
+{
+  // omitted / false / 'poll' → clients poll REST (default 30s)
+  // true / 'transmit' → @adonisjs/transmit (SSE)
+  // 'socket' → @adonisjs/socket (WebSocket channels)
+  realtime: 'transmit',
+  // or: realtime: { transport: 'socket', channel: 'collaboration', intervalMs: 30_000, middleware: [] },
+}
+```
+
+The payload is value-free: `{ docName, resource: 'comments' | 'versions' | 'presence' }` on channel `collaboration` (event `changed`). If the optional peer is missing, the server logs one `[@adonis-agora/collaboration]` warning and degrades to polling; REST writes never fail. Socket mode registers the library's own channel class on `socket.router`; install `@adonisjs/socket`, register its provider with `config/socket.ts`, and keep the app's generated socket channel manifest.
+
 ## Server API
 
 ```ts

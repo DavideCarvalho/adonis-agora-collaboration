@@ -1,6 +1,7 @@
 import type { OffsetPageMeta } from '@adonis-agora/filter-client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCollaborationContext } from '../context.js';
+import { useCollabRealtime } from '../realtime.js';
 import {
   createVersion as apiCreateVersion,
   restoreVersion as apiRestoreVersion,
@@ -10,6 +11,15 @@ import type { CollabVersion, CollabVersionListOptions } from '../types.js';
 
 export interface UseVersionsOptions extends CollabVersionListOptions {
   docName: string;
+  /** Polling fallback interval in ms. Default 30000 (or provider `realtime.intervalMs`). */
+  pollMs?: number | undefined;
+  /** Set `false` to disable polling fallback (push transport may still be used). */
+  poll?: boolean | undefined;
+  /**
+   * `false` disables automatic realtime/polling refreshes; `{ intervalMs }`
+   * overrides the polling interval for this hook.
+   */
+  realtime?: false | { intervalMs?: number | undefined } | undefined;
 }
 
 export interface UseVersionsResult {
@@ -35,7 +45,7 @@ export interface UseVersionsResult {
  * ```
  */
 export function useVersions(options: UseVersionsOptions): UseVersionsResult {
-  const { docName, page, size, sort } = options;
+  const { docName, page, size, sort, pollMs, poll, realtime } = options;
   const context = useCollaborationContext();
   const config = context.getConfig();
   // Versões são REST puro — sem sessão/Y.Doc criados no corpo do render.
@@ -74,6 +84,22 @@ export function useVersions(options: UseVersionsOptions): UseVersionsResult {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const realtimeInterval =
+    realtime && typeof realtime === 'object' ? realtime.intervalMs : undefined;
+  const configInterval =
+    config.realtime && typeof config.realtime === 'object' ? config.realtime.intervalMs : undefined;
+  useCollabRealtime({
+    docName,
+    resource: 'versions',
+    realtime: config.realtime,
+    intervalMs: pollMs ?? realtimeInterval ?? configInterval,
+    poll,
+    enabled: realtime !== false,
+    onChange: () => {
+      void refresh();
+    },
+  });
 
   const create = useCallback<UseVersionsResult['create']>(
     async (label = null) => {

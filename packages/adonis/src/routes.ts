@@ -18,6 +18,15 @@ import {
   CollabUnauthorizedError,
   type ResolveUserFn,
 } from './http/types.js';
+import {
+  type ContainerLike,
+  createRealtimeBroadcaster,
+  normalizeRealtime,
+  type RealtimeBroadcaster,
+  type RealtimeConfig,
+  type RealtimePayload,
+  type RealtimeResource,
+} from './realtime.js';
 import type { CollabPermission } from './types.js';
 
 /**
@@ -68,6 +77,8 @@ interface Runtime {
    * "no authorize" state a handler can accidentally treat as "no check".
    */
   authorize: AuthorizeFn;
+  /** Side-channel notification; never throws, so writes always succeed. */
+  notify(payload: RealtimePayload): Promise<void>;
 }
 
 /** The permission granted when nothing anywhere declares a rule. */
@@ -79,7 +90,31 @@ interface AppConfigShape {
   path?: string;
   partykit?: { roomHost?: string; jwtSecret?: string; workerSecret?: string; party?: string };
   authorize?: AuthorizeFn;
+  realtime?: RealtimeConfig;
   routes?: { resolveUser?: ResolveUserFn };
+}
+
+let cachedAppBroadcaster: Promise<RealtimeBroadcaster | null> | undefined;
+
+async function resolveAppBroadcaster(): Promise<RealtimeBroadcaster | null> {
+  if (!cachedAppBroadcaster) {
+    cachedAppBroadcaster = (async () => {
+      const appConfig = await readAppConfig();
+      const normalized = normalizeRealtime(appConfig.realtime);
+      if (!normalized.transport) return null;
+      let container: ContainerLike | undefined;
+      try {
+        const app = (await import('@adonisjs/core/services/app')).default as unknown as {
+          container?: ContainerLike;
+        };
+        container = app.container;
+      } catch {
+        container = undefined;
+      }
+      return createRealtimeBroadcaster(normalized, container ? { container } : {});
+    })().catch(() => null);
+  }
+  return cachedAppBroadcaster;
 }
 
 let cachedAppConfig: AppConfigShape | undefined;
@@ -151,7 +186,34 @@ function resolveRuntime(
       return DENY_ALL;
     });
 
-  return { settings, manager: managerFn, authorize };
+  const notify = async (payload: RealtimePayload): Promise<void> => {
+    try {
+      if (options.notify) {
+        await options.notify(payload);
+        return;
+      }
+      const manager = await managerFn().catch(() => undefined);
+      if (manager && typeof manager.notify === 'function') {
+        manager.notify(payload);
+        return;
+      }
+      const broadcaster = await resolveAppBroadcaster();
+      broadcaster?.publish(payload);
+    } catch {
+      // The side channel is best-effort: a push failure never fails a write.
+    }
+  };
+
+  return { settings, manager: managerFn, authorize, notify };
+}
+
+/** Best-effort side-channel notification after a successful mutation. */
+async function emitChange(
+  runtime: Runtime,
+  docName: string,
+  resource: RealtimeResource,
+): Promise<void> {
+  await runtime.notify({ docName, resource });
 }
 
 /** Timing-safe comparison for shared secrets. */
@@ -372,7 +434,7 @@ async function handleCreateComment(
   if (isDenied(allowed)) return allowed.denied;
 
   const manager = await runtime.manager();
-  return manager.comments.create(allowed.docName, {
+  const created = await manager.comments.create(allowed.docName, {
     space: body.space,
     anchor: body.anchor,
     body: body.body,
@@ -382,6 +444,8 @@ async function handleCreateComment(
     userId: allowed.user.id,
     authorName: allowed.user.name ?? null,
   });
+  await emitChange(runtime, allowed.docName, 'comments');
+  return created;
 }
 
 /**
@@ -427,7 +491,9 @@ async function handleResolveComment(
   const mutation = await guardCommentMutation(ctx, manager, allowed, commentId);
   if (isDenied(mutation)) return mutation.denied;
 
-  return manager.comments.resolve(allowed.docName, commentId, resolved);
+  const comment = await manager.comments.resolve(allowed.docName, commentId, resolved);
+  await emitChange(runtime, allowed.docName, 'comments');
+  return comment;
 }
 
 async function handleDeleteComment(
@@ -444,7 +510,9 @@ async function handleDeleteComment(
   const mutation = await guardCommentMutation(ctx, manager, allowed, commentId);
   if (isDenied(mutation)) return mutation.denied;
 
-  return { deleted: await manager.comments.remove(allowed.docName, commentId) };
+  const deleted = await manager.comments.remove(allowed.docName, commentId);
+  await emitChange(runtime, allowed.docName, 'comments');
+  return { deleted };
 }
 
 async function handleListVersions(
@@ -481,11 +549,13 @@ async function handleCreateVersion(
   if (isDenied(allowed)) return allowed.denied;
 
   const manager = await runtime.manager();
-  return manager.createVersion({
+  const version = await manager.createVersion({
     docName: allowed.docName,
     createdBy: allowed.user.id,
     label: body.label ?? null,
   });
+  await emitChange(runtime, allowed.docName, 'versions');
+  return version;
 }
 
 async function handleRestoreVersion(
@@ -503,6 +573,7 @@ async function handleRestoreVersion(
     versionId: body.versionId,
     restoredBy: allowed.user.id,
   });
+  await emitChange(runtime, allowed.docName, 'versions');
   return ctx.response.noContent();
 }
 

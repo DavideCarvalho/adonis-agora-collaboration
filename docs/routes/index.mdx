@@ -182,6 +182,12 @@ Registering them yourself does not weaken the permission rule. With no explicit 
 the routes resolve it through the manager — the same declared-document-then-global-then-deny
 resolution the WebSocket handshake runs, straight out of `config/collaboration.ts`.
 
+Realtime side-channel notifications are wired in manual mode too: the provider builds the configured
+broadcaster and registers its socket channel during boot even when `routes.enabled` is `false`, and
+the routes publish through the manager (or lazily from `config/collaboration.ts`). If you run
+without the provider, pass `notify` to `collaborationRoutes` or configure the app container; push
+failures never fail the REST write, and clients keep polling.
+
 **Level three — write the controllers.** Disable auto-registration and build the surface yourself,
 keeping the library's token semantics through the exported `issueToken`. See
 [Custom controllers](/docs/collaboration/advanced/controllers).

@@ -376,6 +376,7 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
               userId: ctx.userId,
               ...(ctx.user ? { name: ctx.user.name } : {}),
             });
+            options.onPresenceChange?.(documentName, 'join');
           }
         } catch (error) {
           // The join never succeeded: no `leave` is owed for it on disconnect.
@@ -400,6 +401,7 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
         if (!options.presence || stillConnected) return;
 
         await options.presence.leave(entry.documentName, entry.userId);
+        options.onPresenceChange?.(entry.documentName, 'leave');
       },
 
       // Seed each in-memory doc from the persisted state: without this hook the

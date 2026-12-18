@@ -22,6 +22,12 @@ defineConfig({
   redisUrl?: string
   tokenSecret?: string
   partykit?: PartyKitConfig
+  realtime?: boolean | 'transmit' | 'socket' | 'poll' | {
+    transport?: 'transmit' | 'socket' | 'poll' | false
+    channel?: string
+    intervalMs?: number
+    middleware?: unknown[]
+  }
   routes?: {
     enabled?: boolean
     prefix?: string
@@ -43,6 +49,7 @@ defineConfig({
 | `redisUrl` | — | enables the cross-instance presence roster |
 | `tokenSecret` | derived from `appKey` | signs the collaboration token; with no key anywhere the library refuses to issue **or** accept one |
 | `partykit` | — | required when the engine is `partykit`/`partyserver` |
+| `realtime` | polling | side channel for comments/versions/presence: omitted/`false`/`'poll'` polls; `true`/`'transmit'` uses optional `@adonisjs/transmit`; `'socket'` uses optional `@adonisjs/socket`. Channel default `collaboration`, polling default 30 000 ms; payload `{ docName, resource }` only |
 | `routes.enabled` | `true` | `false` skips auto-registration; call `collaborationRoutes` yourself |
 | `routes.prefix` | `'/collaboration'` | |
 | `routes.middleware` | `[]` | applied to the whole group |
@@ -163,6 +170,8 @@ clear message if it is read too early.
 | `pruneVersions({ keep, docName?, dryRun? })` | `Promise<number>` — versions deleted; `keep` is per document |
 | `persistDocument({ docName, state })` | `Promise<void>` — throws without configured storage |
 | `listPresence({ docName })` | `Promise<PresenceMember[]>` — `[]` without Redis |
+| `notify({ docName, resource })` | `boolean` — publishes `{ docName, resource: 'comments' \| 'versions' \| 'presence' }` on the configured realtime side channel; `false` when no push transport is active; never throws |
+| `setRealtimeBroadcaster(broadcaster \| null)` | installs/clears the side-channel broadcaster (the provider calls this; `RealtimeBroadcaster` and `createRealtimeBroadcaster` are exported) |
 | `describeDocument({ docName })` | `Promise<DocumentDescription>` — declaration, engine, stored bytes, `createdAt` / `updatedAt` (ISO, `null` when unknown), version/comment/presence counts; reads storage without opening the document |
 | `listDocumentDeclarations()` | `DocumentDeclarationInfo[]` — the declared `documents` patterns with params, engine and hooks |
 | `attach(server)` | `Promise<void>` — called by the provider |
@@ -362,6 +371,7 @@ collaborationRoutes(router, {
   resolveUser?: ResolveUserFn
   authorize?: AuthorizeFn
   manager?: CollabManagerLike | (() => Promise<CollabManagerLike>)
+  notify?: (payload: { docName: string; resource: 'comments' | 'versions' | 'presence' }) => void | Promise<void>
   engine?: string
   path?: string
   partykit?: { roomHost?; jwtSecret?; workerSecret?; party? }
@@ -370,6 +380,9 @@ collaborationRoutes(router, {
 
 Synchronous, so it composes inside `router.group()`. Omit `authorize` and the routes resolve the
 rule through the manager — the same one the handshake uses — and deny when nothing declares one.
+Side-channel notifications in manual mode go through `notify`, else `manager.notify`, else a
+broadcaster built lazily from `config/collaboration.ts`; the provider registers the socket channel
+class in `boot()` even when `routes.enabled` is `false`.
 
 | Method | Path | Body / query |
 | --- | --- | --- |
@@ -422,8 +435,24 @@ CollabDocumentNameFor<'researches/:id/writing'>       // `researches/${string}/w
   fetchImpl?={typeof fetch}
   initialTokens?={Record<string, CollabTokenInfo>}  // pre-issued, by docName
   prefix?={string}           // default '/collaboration' — match the server's routes.prefix
+  realtime?={
+    | { transport: 'transmit'; transmit: TransmitLike; channel?: string; intervalMs?: number }
+    | { transport: 'socket'; socket: SocketLike; channel?: string; intervalMs?: number }
+    | { transport?: 'poll'; intervalMs?: number }
+    | false                  // disable automatic refreshes
+  }
 />
 ```
+
+`TransmitLike` has `subscription(channel)` returning an object with `create()`, `onMessage(handler)`
+and `delete()`. `SocketLike` has `channel(name)` returning an object with `listen(event, handler)`,
+`subscribe()` and optional `unsubscribe()` / `stopListening()`. Both are structural types — the
+package never imports either client. Omitted `realtime` polls every 30 s; subscribe failures fall
+back to polling.
+
+Also exported: `useCollabRealtime` / `createCollabRealtime` for custom consumers (subscribe to
+`comments`, `versions` or `presence` payloads), plus `TransmitLike`, `SocketLike`,
+`CollabRealtimePayload` and `normalizeClientRealtime`.
 
 `initialTokens` carries tokens the server issued while rendering the page
 (`issueCollaborationToken`), keyed by document name. Each is used for that document's **first**
@@ -480,7 +509,7 @@ useExcalidrawSync({ doc, excalidrawAPI, editorId? }): void
 // doc: CollabDoc | Y.Doc | null — either of the two useCollabDoc returns
 // editorId defaults to 'excalidraw'; the scene is last-write-wins on one key
 
-useComments({ docName, space?, sort?, page?, size? }): {
+useComments({ docName, space?, sort?, page?, size?, pollMs?, poll?, realtime? }): {
   comments: CollabComment[]          // the current page
   meta: OffsetPageMeta | null        // total, perPage, currentPage, lastPage, firstPage
   loading: boolean
@@ -491,7 +520,7 @@ useComments({ docName, space?, sort?, page?, size? }): {
   remove(commentId): Promise<void>
 }
 
-useVersions({ docName, sort?, page?, size? }): {
+useVersions({ docName, sort?, page?, size?, pollMs?, poll?, realtime? }): {
   versions: CollabVersion[]          // the current page
   meta: OffsetPageMeta | null
   loading: boolean
@@ -503,6 +532,10 @@ useVersions({ docName, sort?, page?, size? }): {
 ```
 
 `type CollabStatus = 'connecting' | 'connected' | 'disconnected' | 'error'`
+
+Both REST hooks auto-refresh on matching side-channel events; `pollMs` sets the fallback interval,
+`poll: false` disables polling (push only), and `realtime: false` disables automatic refreshes.
+`realtime: { intervalMs }` overrides the interval for one hook.
 
 ### Editor adapters
 

@@ -8,6 +8,7 @@ import { PartyKitDriver } from './drivers/partykit/partykit_driver.js';
 import { resolveStorage } from './drivers/shared.js';
 import { YjsDriver } from './drivers/yjs/yjs_driver.js';
 import { reportCollaborationWarning } from './observability.js';
+import type { RealtimeBroadcaster, RealtimePayload } from './realtime.js';
 import { CommentService } from './services/comment_service.js';
 import {
   type PresenceMember,
@@ -54,6 +55,7 @@ export class CollaborationManager {
   private readonly config: CollaborationConfig;
   private tokenSecretPromise: Promise<string> | undefined;
   private readonly drivers = new Map<CollaborationEngine, CollaborationDriver>();
+  private realtimeBroadcaster: RealtimeBroadcaster | null = null;
   private server?: import('node:http').Server;
   comments: CommentService;
   presence?: PresenceService;
@@ -68,6 +70,29 @@ export class CollaborationManager {
     // Default engine is materialized eagerly so `engine` and boot-time attach
     // behave exactly as before.
     this.#driverFor(config.engine ?? 'yjs');
+  }
+
+  /**
+   * Installs (or clears) the side-channel broadcaster. Called by the provider
+   * once the configured transport is ready; `null` keeps polling-only mode.
+   */
+  setRealtimeBroadcaster(broadcaster: RealtimeBroadcaster | null): void {
+    this.realtimeBroadcaster = broadcaster;
+  }
+
+  /**
+   * Publishes a value-free change notification on the configured side channel.
+   * Returns whether a broadcaster handled it; never throws — a push failure
+   * must not fail the write that triggered it.
+   */
+  notify(payload: RealtimePayload): boolean {
+    if (!this.realtimeBroadcaster) return false;
+    try {
+      this.realtimeBroadcaster.publish(payload);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Engine a document belongs to (per-doc resolver, else default). */
@@ -188,6 +213,9 @@ export class CollaborationManager {
       // is never reached: the drivers' join/leave both guard on
       // `options.presence`, so `listPresence()` answered [] forever.
       ...(this.presence ? { presence: this.presence } : {}),
+      onPresenceChange: (docName) => {
+        this.notify({ docName, resource: 'presence' });
+      },
       ...(this.config.path !== undefined ? { path: this.config.path } : {}),
       ...(this.config.debounce !== undefined ? { debounce: this.config.debounce } : {}),
       ...(this.config.reauthorizeEveryMs !== undefined

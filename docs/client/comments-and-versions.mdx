@@ -1,13 +1,14 @@
 ---
 title: Comments & versions
-description: The two REST-backed hooks — their full shape, which operations update optimistically and which refetch, error handling, and why they keep working while the socket is down.
+description: The two REST-backed hooks — their full shape, which operations update optimistically and which refetch, live updates over Transmit/Socket or polling, error handling, and why they keep working while the socket is down.
 icon: MessageSquare
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
 `useComments` and `useVersions` are the client's half of the data that lives *beside* the document
-rather than inside it. Both go over REST, both load on mount, and both expose a `refresh()` you
+rather than inside it. Both go over REST, load on mount, auto-refresh when a side-channel event
+arrives (or on a polling interval when no push client is configured), and expose a `refresh()` you
 control.
 
 ## `useComments`
@@ -141,23 +142,83 @@ that checkpoint.
 ## They work when sync does not
 
 Both hooks are REST-backed, and that is all they are: neither one opens a document session or holds
-a `Y.Doc`. They take the document name, they call the routes, and they never touch the WebSocket. A
-reconnecting editor still renders its comment sidebar and its history — and so does a page that
-never mounts an editor at all, which is what makes a comment count in a document list cheap.
+a `Y.Doc`. They take the document name, they call the routes, and they never touch the CRDT sync
+WebSocket. A reconnecting editor still renders its comment sidebar and its history — and so does a
+page that never mounts an editor at all, which is what makes a comment count in a document list
+cheap.
 
-The flip side: they are **not live**. Someone else's new comment shows up when you `refresh()`.
-Trigger it from whatever signal you already have — a poll, an SSE stream, a flag in the shared
-document that everyone is watching anyway:
+## Live updates: push or polling
+
+Comments and versions are live without changing the CRDT sync transport. The server publishes a
+value-free side-channel notification after each successful mutation:
+
+```ts
+{ docName: 'researches/42/writing', resource: 'comments' | 'versions' | 'presence' }
+```
+
+No comment body, version label or document state travels on this channel — only what changed, so
+each hook refetches through the authenticated REST routes. The payload is sent on the shared
+`collaboration` channel (configurable) as the `changed` socket event; clients filter by `docName`
+and `resource`.
+
+On the server, add `realtime` to `config/collaboration.ts` and install the matching optional peer:
+
+```ts title="config/collaboration.ts"
+export default defineConfig({
+  // omitted / false / 'poll' → clients poll over HTTP (the default)
+  // true → '@adonisjs/transmit' (SSE)
+  realtime: 'transmit', // or 'socket' for '@adonisjs/socket', or:
+  // realtime: { transport: 'socket', channel: 'collaboration', intervalMs: 30_000 },
+})
+```
+
+- **Transmit:** install `@adonisjs/transmit` and register its provider. The library lazily imports
+  `@adonisjs/transmit/services/main` and broadcasts `{ docName, resource }` on the configured channel.
+- **Socket:** install `@adonisjs/socket` and register `@adonisjs/socket/provider` plus your
+  `config/socket.ts`. The library registers its own channel class (pattern = the configured channel)
+  on the `socket.router` during boot. `SocketProvider.boot()` still loads the app's generated
+  channel manifest (`#generated/socket_channels`), so keep your normal `node ace generate:socket-channels`
+  / codegen flow. Optional `middleware: [...]` in the realtime config is attached to the channel's
+  `static middlewares`; add an auth middleware there if subscribers must be authorized.
+
+If the selected peer is missing or its container binding is unavailable, the server logs one
+`[@adonis-agora/collaboration]` warning and degrades to polling; REST writes never fail because the
+push transport failed. If `routes.enabled: false` and you call `collaborationRoutes(router)` yourself,
+the provider still builds the broadcaster and the routes notify through the manager; if you have no
+provider at all, pass `notify` to `collaborationRoutes` (or configure the app container so the
+broadcaster can be resolved lazily) — otherwise clients fall back to polling.
+
+On the client, inject the transport client into `<CollaborationProvider>`:
 
 ```tsx
-// The document is already a broadcast channel — use it.
-useEffect(() => {
-  const flag = doc.getMap('meta')
-  const onChange = () => void refresh()
-  flag.observe(onChange)
-  return () => flag.unobserve(onChange)
-}, [doc, refresh])
+import { transmit } from '~/transmit' // your configured @adonisjs/transmit-client instance
+
+<CollaborationProvider realtime={{ transport: 'transmit', transmit }}>
+  <App />
+</CollaborationProvider>
+
+// or a @adonisjs/socket client
+<CollaborationProvider realtime={{ transport: 'socket', socket }}>
+  <App />
+</CollaborationProvider>
 ```
+
+Omitted `realtime` means polling every 30 s. `{ transport: 'poll', intervalMs: 30_000 }` polls on a
+custom interval; `realtime={false}` disables automatic refreshes entirely. Each hook also accepts
+`pollMs`, `poll: false` (keep push, drop polling fallback), and `realtime: false` or
+`realtime: { intervalMs }` for a per-hook override. A subscribe failure on Transmit or Socket
+degrades that hook to the polling timer.
+
+```tsx
+const comments = useComments({ docName, space: 'text', pollMs: 15_000 })
+const versions = useVersions({ docName, poll: false }) // push only
+```
+
+`useComments` and `useVersions` subscribe to `comments` and `versions` respectively. The `presence`
+resource is available on the same channel for custom consumers through `useCollabRealtime` /
+`createCollabRealtime` (exported with `TransmitLike` and `SocketLike`) — there is no built-in
+presence roster hook; `useAwareness` remains the live peer list inside the editor, and the server's
+`listPresence` answers the cross-instance roster.
 
 ## Errors
 

@@ -111,6 +111,11 @@ routes: {
 Without a `name`, `listPresence` gives you ids and your UI has to resolve them itself — a query per
 render of a list that was supposed to be cheap. Set it once, here.
 
+When the server's `realtime` side channel is configured, presence joins/leaves also publish a
+value-free `{ docName, resource: 'presence' }` event on the same channel (`changed` event / Transmit
+message). There is no built-in client presence roster hook — consume it with `useCollabRealtime` or
+`createCollabRealtime` when a list should refresh its occupancy badge without polling.
+
 <Callout title="One roster entry per user, per document">
 The roster is keyed by connection: every socket is tracked separately, so a document with several
 simultaneous editors lists all of them, and a user with two tabs open leaves the roster only when
