@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration
 
+## 1.1.0
+
+### Minor Changes
+
+- [#278](https://github.com/DavideCarvalho/adonis-agora-collaboration/pull/278) [`a6f1538`](https://github.com/DavideCarvalho/adonis-agora-collaboration/commit/a6f1538844985b58f766e517ce06a97ea1ef5a40) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Support `configProvider` resolution and live config reload on the main singleton (`reload(nextConfig?)`), with validation, atomic swap, rollback to the previous config on failure, and boot-only field guards.
+
 ## 1.0.1
 
 ### Patch Changes
