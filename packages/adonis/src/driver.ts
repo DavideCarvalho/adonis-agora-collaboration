@@ -137,7 +137,7 @@ export interface SelfHostedDriverOptions {
     ctx: CollabConnectionContext,
     docName: string,
     socketId: string,
-  ) => Promise<CollaborationAdmission>;
+  ) => Promise<CollaborationAdmission | undefined>;
   /** See {@link CollaborationConfig.isEphemeralRoom}. */
   isEphemeralRoom?: (docName: string) => boolean;
   /** See {@link CollaborationConfig.reauthorizeEveryMs}. */

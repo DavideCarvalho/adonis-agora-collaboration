@@ -1,4 +1,11 @@
+import { Redis } from 'ioredis';
 import { resolveTokenSecret } from './auth/secret.js';
+import {
+  type CollaborationAppConfig,
+  type CollaborationAppConfigFor,
+  defineConfig,
+  managerConfigFrom,
+} from './define_config.js';
 import type { CollabDocumentSeed } from './documents.js';
 import { documentPatternParams, matchDocumentPattern } from './documents.js';
 import type { CollaborationDriver, CompactionResult, SelfHostedDriverOptions } from './driver.js';
@@ -13,7 +20,9 @@ import {
   type PresenceMember,
   PresenceService,
   type PresenceStore,
+  RedisPresenceStore,
 } from './services/presence_service.js';
+import { lucidStorageOf } from './storage/lucid_storage.js';
 import { toDateOrNull } from './storage/shared.js';
 import type {
   CollabConnectionContext,
@@ -27,6 +36,27 @@ import type {
   LiveDocumentResult,
   PruneVersionsOptions,
 } from './types.js';
+
+/** What a provider-backed or direct reload hands the manager before any swap. */
+export interface CollaborationResolvedConfig {
+  /** App-level config as exported by `config/collaboration.ts` (defined/validated). */
+  appConfig: CollaborationAppConfig;
+  /** Manager-level config derived from {@link appConfig}. */
+  managerConfig: CollaborationConfig;
+  /** Presence store for the new config; undefined when `redisUrl` is absent. */
+  presenceStore?: PresenceStore;
+}
+
+/**
+ * How a provider-bound manager re-resolves its config and its presence store on
+ * {@link CollaborationManager.reload}. A hand-built manager (no provider) reloads a passed config
+ * directly.
+ */
+export interface CollaborationManagerConfigHooks {
+  resolve: (input?: CollaborationAppConfig) => Promise<CollaborationResolvedConfig>;
+  /** Called only after the next config and its resources were swapped in successfully. */
+  applied?: (appConfig: CollaborationAppConfig, presenceStore?: PresenceStore) => void;
+}
 
 /**
  * Library facade. Each document resolves to an engine (per-doc via
@@ -51,15 +81,27 @@ function warnAboutSingleDocumentPatterns(documents: CollaborationConfig['documen
 }
 
 export class CollaborationManager {
-  private readonly config: CollaborationConfig;
+  private config: CollaborationConfig;
   private tokenSecretPromise: Promise<string> | undefined;
   private readonly drivers = new Map<CollaborationEngine, CollaborationDriver>();
   private server?: import('node:http').Server;
   comments: CommentService;
   presence?: PresenceService;
+  /** The store behind {@link presence}, kept to compare on reload. */
+  private presenceStore: PresenceStore | undefined;
+  /** Provider-supplied reload hooks (undefined for a hand-built manager). */
+  private readonly configHooks: CollaborationManagerConfigHooks | undefined;
+  /** Serializes overlapping reloads so an older one cannot replace a newer one. */
+  private reloadQueue: Promise<void> = Promise.resolve();
 
-  constructor(config: CollaborationConfig, presenceStore?: PresenceStore) {
+  constructor(
+    config: CollaborationConfig,
+    presenceStore?: PresenceStore,
+    configHooks?: CollaborationManagerConfigHooks,
+  ) {
     this.config = config;
+    this.configHooks = configHooks;
+    this.presenceStore = presenceStore;
     warnAboutSingleDocumentPatterns(config.documents);
     this.comments = new CommentService(resolveStorage(config.storage));
     if (presenceStore) {
@@ -68,6 +110,179 @@ export class CollaborationManager {
     // Default engine is materialized eagerly so `engine` and boot-time attach
     // behave exactly as before.
     this.#driverFor(config.engine ?? 'yjs');
+  }
+
+  /**
+   * Reload the collaboration configuration in place, keeping this same manager instance (the
+   * `@adonis-agora/collaboration/services/main` singleton and anything holding it keep working).
+   *
+   * - Without arguments: re-resolves `config/collaboration.ts`, including a `configProvider`
+   *   from `@adonisjs/core` (a config server / `@adonis-agora/config`). Needs the provider,
+   *   which owns the raw source.
+   * - With a config: validates and applies that config directly (also accepts a configProvider
+   *   when the provider is booted).
+   *
+   * Validation runs through `defineConfig` and the library's checks before anything is built;
+   * storage, presence, comments and the config-dependent drivers are rebuilt before the swap, so
+   * a resolution/validation/build failure throws and the previous configuration keeps serving on
+   * the same instances. Only affected drivers are rebuilt (an authorize/tokenSecret/documents
+   * change keeps the live driver and its sockets); rebuilding a driver closes its previous
+   * connections so clients reconnect with the new config. Boot-only wiring (`path` and the
+   * provider's `routes`) refuses changes and needs a restart.
+   */
+  reload(nextConfig?: CollaborationAppConfig): Promise<CollaborationAppConfig> {
+    const run = this.reloadQueue.then(
+      () => this.#performReload(nextConfig),
+      () => this.#performReload(nextConfig),
+    );
+    this.reloadQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  async #resolveReload(nextInput?: CollaborationAppConfig): Promise<CollaborationResolvedConfig> {
+    if (this.configHooks) return this.configHooks.resolve(nextInput);
+    if (nextInput === undefined) {
+      throw new Error(
+        '[@adonis-agora/collaboration] reload() without a config needs config/collaboration.ts as a config provider (or the CollaborationProvider booted); pass the next config directly',
+      );
+    }
+    const raw = nextInput as unknown;
+    if (
+      raw !== null &&
+      typeof raw === 'object' &&
+      (raw as { type?: unknown }).type === 'provider'
+    ) {
+      throw new Error(
+        '[@adonis-agora/collaboration] reload(configProvider) on a hand-built CollaborationManager needs the CollaborationProvider to resolve it; pass a defined config object',
+      );
+    }
+    const appConfig = defineConfig(
+      raw as CollaborationAppConfigFor<never>,
+    ) as CollaborationAppConfig;
+    await lucidStorageOf(appConfig.storage)?.assertSchemaSupported();
+    const managerConfig = managerConfigFrom(appConfig);
+    const url = redisUrlOf(managerConfig);
+    let presenceStore = this.presenceStore;
+    if (url !== redisUrlOf(this.config)) {
+      presenceStore = url ? new RedisPresenceStore(new Redis(url)) : undefined;
+    }
+    return {
+      appConfig,
+      managerConfig,
+      ...(presenceStore ? { presenceStore } : {}),
+    };
+  }
+
+  async #performReload(nextInput?: CollaborationAppConfig): Promise<CollaborationAppConfig> {
+    const resolved = await this.#resolveReload(nextInput);
+    const previous = this.config;
+    const next = resolved.managerConfig;
+    const previousPath = previous.path ?? '/collaboration';
+    const nextPath = next.path ?? '/collaboration';
+
+    const engineChanged = (next.engine ?? 'yjs') !== (previous.engine ?? 'yjs');
+    const storageChanged = next.storage !== previous.storage;
+    const presenceChanged = resolved.presenceStore !== this.presenceStore;
+    const debounceChanged = (next.debounce ?? 2000) !== (previous.debounce ?? 2000);
+    const reauthorizeChanged =
+      (next.reauthorizeEveryMs ?? 30_000) !== (previous.reauthorizeEveryMs ?? 30_000);
+    const partykitChanged = !samePartyKit(previous.partykit, next.partykit);
+
+    const nextPresence: PresenceService | undefined = presenceChanged
+      ? resolved.presenceStore
+        ? new PresenceService(resolved.presenceStore)
+        : undefined
+      : this.presence;
+    const nextComments = storageChanged
+      ? new CommentService(resolveStorage(next.storage))
+      : this.comments;
+    const preparedDrivers = new Map<CollaborationEngine, CollaborationDriver>();
+
+    try {
+      if (previousPath !== nextPath) {
+        throw new Error(
+          `[@adonis-agora/collaboration] reload() cannot change path from "${previousPath}" to "${nextPath}" without a restart.`,
+        );
+      }
+      for (const engine of this.drivers.keys()) {
+        const selfHosted = engine === 'yjs' || engine === 'automerge';
+        const edge = engine === 'partykit' || engine === 'partyserver';
+        const rebuild =
+          engineChanged ||
+          (selfHosted
+            ? storageChanged || presenceChanged || debounceChanged || reauthorizeChanged
+            : edge
+              ? storageChanged || partykitChanged
+              : storageChanged ||
+                presenceChanged ||
+                debounceChanged ||
+                reauthorizeChanged ||
+                partykitChanged);
+        if (rebuild) {
+          preparedDrivers.set(engine, this.#buildDriver(engine, next, nextPresence));
+        }
+      }
+    } catch (error) {
+      // A prepared presence store is not owned by the manager until the swap.
+      if (presenceChanged && resolved.presenceStore) {
+        await resolved.presenceStore.close().catch(() => undefined);
+      }
+      throw error;
+    }
+
+    // Synchronous, atomic swap of the next state.
+    this.config = next;
+    const oldPresence = this.presence;
+    if (nextPresence) this.presence = nextPresence;
+    else delete this.presence;
+    this.presenceStore = resolved.presenceStore;
+    this.comments = nextComments;
+    // A new tokenSecret must be resolved on the next handshake/issue.
+    this.tokenSecretPromise = undefined;
+
+    const oldDrivers: CollaborationDriver[] = [];
+    for (const [engine, driver] of preparedDrivers) {
+      const old = this.drivers.get(engine);
+      if (old) oldDrivers.push(old);
+      this.drivers.set(engine, driver);
+    }
+    warnAboutSingleDocumentPatterns(next.documents);
+
+    this.configHooks?.applied?.(resolved.appConfig, resolved.presenceStore);
+
+    // Post-swap cleanup and transport re-attach. Failures are reported, not allowed to undo a
+    // successful config swap.
+    for (const driver of oldDrivers) {
+      await driver.close().catch((error: unknown) => {
+        reportCollaborationWarning(
+          { err: error },
+          'closing the previous driver after reload failed',
+        );
+      });
+    }
+    if (this.server) {
+      for (const driver of preparedDrivers.values()) {
+        await driver.attach(this.server).catch((error: unknown) => {
+          reportCollaborationWarning(
+            { err: error },
+            'attaching a reloaded driver to the HTTP server failed',
+          );
+        });
+      }
+    }
+    if (presenceChanged && oldPresence && oldPresence !== nextPresence) {
+      await oldPresence.close().catch((error: unknown) => {
+        reportCollaborationWarning(
+          { err: error },
+          'closing the previous presence store after reload failed',
+        );
+      });
+    }
+
+    return resolved.appConfig;
   }
 
   /** Engine a document belongs to (per-doc resolver, else default). */
@@ -157,25 +372,28 @@ export class CollaborationManager {
     return this.tokenSecretPromise;
   }
 
-  #buildDriver(engine: CollaborationEngine): CollaborationDriver {
-    const storage = this.config.storage;
+  #buildDriver(
+    engine: CollaborationEngine,
+    config: CollaborationConfig = this.config,
+    presence: PresenceService | undefined = this.presence,
+  ): CollaborationDriver {
+    const storage = config.storage;
     if (engine === 'partykit' || engine === 'partyserver') {
       return new PartyKitDriver({
         ...(storage ? { storage } : {}),
-        partykit: this.config.partykit!,
+        partykit: config.partykit!,
       });
     }
     const shared: SelfHostedDriverOptions = {
       authorize: (ctx, docName) => this.authorize(ctx, docName),
-      ...(this.config.beginAdmission
-        ? {
-            beginAdmission: (ctx, docName, socketId) =>
-              this.config.beginAdmission!(ctx, docName, socketId),
-          }
-        : {}),
-      ...(this.config.isEphemeralRoom
-        ? { isEphemeralRoom: (docName) => this.config.isEphemeralRoom!(docName) }
-        : {}),
+      // Read the manager's current config at call time: reloading
+      // beginAdmission/isEphemeralRoom/authorize/documents must reach the
+      // already-built driver without dropping its live sockets.
+      beginAdmission: (ctx, docName, socketId) => {
+        const hook = this.config.beginAdmission;
+        return hook ? hook(ctx, docName, socketId) : Promise.resolve(undefined);
+      },
+      isEphemeralRoom: (docName) => this.config.isEphemeralRoom?.(docName) ?? false,
       // Deferred, not resolved here: the default key is the app's `appKey`,
       // and drivers are built before the app is necessarily booted. Passing
       // the same accessor the token route uses is what keeps the two ends of
@@ -187,11 +405,11 @@ export class CollaborationManager {
       // Without this the presence store the provider builds from `redisUrl`
       // is never reached: the drivers' join/leave both guard on
       // `options.presence`, so `listPresence()` answered [] forever.
-      ...(this.presence ? { presence: this.presence } : {}),
-      ...(this.config.path !== undefined ? { path: this.config.path } : {}),
-      ...(this.config.debounce !== undefined ? { debounce: this.config.debounce } : {}),
-      ...(this.config.reauthorizeEveryMs !== undefined
-        ? { reauthorizeEveryMs: this.config.reauthorizeEveryMs }
+      ...(presence ? { presence } : {}),
+      ...(config.path !== undefined ? { path: config.path } : {}),
+      ...(config.debounce !== undefined ? { debounce: config.debounce } : {}),
+      ...(config.reauthorizeEveryMs !== undefined
+        ? { reauthorizeEveryMs: config.reauthorizeEveryMs }
         : {}),
     };
     return engine === 'automerge' ? new AutomergeDriver(shared) : new YjsDriver(shared);
@@ -523,6 +741,27 @@ export class CollaborationManager {
 
 function isoOrNull(value: unknown): string | null {
   return toDateOrNull(value)?.toISOString() ?? null;
+}
+
+function redisUrlOf(config: { redis?: { url: string } | undefined }): string | undefined {
+  const url = config.redis?.url;
+  return typeof url === 'string' && url.length > 0 ? url : undefined;
+}
+
+/** Whether two partykit configs are effectively equal (a configProvider rebuilds objects each time). */
+function samePartyKit(
+  a: CollaborationConfig['partykit'],
+  b: CollaborationConfig['partykit'],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.roomHost ?? undefined) === (b.roomHost ?? undefined) &&
+    (a.party ?? 'main') === (b.party ?? 'main') &&
+    (a.jwtSecret ?? undefined) === (b.jwtSecret ?? undefined) &&
+    (a.workerSecret ?? undefined) === (b.workerSecret ?? undefined) &&
+    (a.fetchTimeoutMs ?? 10_000) === (b.fetchTimeoutMs ?? 10_000)
+  );
 }
 
 /** One entry of {@link CollaborationManager.listDocumentDeclarations}. */

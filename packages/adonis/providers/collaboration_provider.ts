@@ -1,24 +1,43 @@
+import { configProvider } from '@adonisjs/core';
 import type { ApplicationService } from '@adonisjs/core/types';
 import { Redis } from 'ioredis';
-import { CollaborationManager } from '../src/collaboration_manager.js';
-import type { CollaborationAppConfig } from '../src/define_config.js';
+import {
+  CollaborationManager,
+  type CollaborationManagerConfigHooks,
+  type CollaborationResolvedConfig,
+} from '../src/collaboration_manager.js';
+import {
+  type CollaborationAppConfig,
+  type CollaborationAppConfigFor,
+  defineConfig,
+  managerConfigFrom,
+} from '../src/define_config.js';
 import {
   outdatedPartyKitWorkerMessage,
   partyKitWorkerStubStatus,
 } from '../src/drivers/partykit/worker_stub.js';
 import { type CollabLogger, setCollaborationLogger } from '../src/observability.js';
-import { collaborationRoutes } from '../src/routes.js';
+import { collaborationRoutes, setCollaborationAppConfigResolver } from '../src/routes.js';
 import { setBootedApp } from '../src/services/booted_app.js';
-import { RedisPresenceStore } from '../src/services/presence_service.js';
+import { type PresenceStore, RedisPresenceStore } from '../src/services/presence_service.js';
 import { collaborationStackUses, describeStackUse } from '../src/stack.js';
 import { lucidStorageOf } from '../src/storage/lucid_storage.js';
 import type { CollaborationConfig } from '../src/types.js';
 
+export { managerConfigFrom } from '../src/define_config.js';
+
+interface ResolvedCollaborationConfig {
+  appConfig: CollaborationAppConfig;
+  managerConfig: CollaborationConfig;
+}
+
 /**
  * Wires `@adonis-agora/collaboration` into the AdonisJS application:
  *
- * - `register()` hands the booted app to `services/main` and binds the
- *   `CollaborationManager` singleton from `config/collaboration.ts`;
+ * - `register()` hands the booted app to `services/main`, binds the
+ *   `CollaborationManager` singleton from `config/collaboration.ts` and
+ *   registers the live config resolver the built-in REST routes read (so a
+ *   `configProvider` is resolved there too);
  * - `boot()` installs the logger and registers the built-in REST endpoints
  *   — **before** the router commits — unless `routes.enabled: false`;
  * - `ready()` attaches the collaboration WebSocket upgrade to the Adonis HTTP
@@ -36,7 +55,27 @@ import type { CollaborationConfig } from '../src/types.js';
  *   server only exists once Ignitor created it in `start()`.
  */
 export default class CollaborationServiceProvider {
-  private config?: CollaborationAppConfig;
+  /** The raw `config/collaboration.ts` entry as loaded (plain object or configProvider). */
+  #rawConfig: unknown;
+  #rawConfigCaptured = false;
+  /** The last app config resolved and applied successfully. */
+  #appliedConfig: CollaborationAppConfig | undefined;
+  /** Config resolved once for boot — shared by `boot()`, `ready()` and the singleton. */
+  #bootConfigPromise: Promise<ResolvedCollaborationConfig> | undefined;
+  /** The presence store owned by the manager singleton, and the URL it came from. */
+  #presenceStore: PresenceStore | undefined;
+  #presenceUrl: string | undefined;
+  /** The manager singleton, kept so `reload()` can delegate before/after boot. */
+  #manager: CollaborationManager | undefined;
+  /** Live reload hooks handed to the {@link CollaborationManager} singleton. */
+  readonly #configHooks: CollaborationManagerConfigHooks = {
+    resolve: (input) => this.#loadForReload(input),
+    applied: (appConfig, presenceStore) => {
+      this.#appliedConfig = appConfig;
+      this.#presenceStore = presenceStore;
+      this.#presenceUrl = redisUrlOf(appConfig);
+    },
+  };
 
   constructor(protected app: ApplicationService) {}
 
@@ -44,19 +83,25 @@ export default class CollaborationServiceProvider {
     // Hand the booted app to `services/main` so its eager population reads the SAME @adonisjs/core
     // copy bin/server booted, never a pnpm-split non-booted one (see services/booted_app.ts).
     setBootedApp(this.app);
+    this.#captureRawConfig();
+    // The built-in routes read their runtime settings through this resolver, so a configProvider
+    // is resolved (and reloads reflect the new engine/path/partykit/resolveUser) instead of reading
+    // the raw provider object off app.config.
+    setCollaborationAppConfigResolver(async () => (await this.#currentAppConfig()) as never);
 
-    const config = this.app.config.get<CollaborationAppConfig>('collaboration');
-    this.config = config;
-    // What it runs on, with the app's defaults resolved, for telescope's Architecture page.
-    if (config) describeStackUse(config, collaborationStackUses(config, this.app.config));
-
-    this.app.container.singleton(CollaborationManager, () => {
-      const presenceStore =
-        config.redisUrl && config.redisUrl.length > 0
-          ? new RedisPresenceStore(new Redis(config.redisUrl))
-          : undefined;
-
-      return new CollaborationManager(managerConfigFrom(config), presenceStore);
+    this.app.container.singleton(CollaborationManager, async () => {
+      const resolved = await this.#bootConfig();
+      this.#appliedConfig = resolved.appConfig;
+      const presenceStore = this.#presenceForNext(resolved.appConfig);
+      const manager = new CollaborationManager(
+        resolved.managerConfig,
+        presenceStore,
+        this.#configHooks,
+      );
+      this.#presenceStore = presenceStore;
+      this.#presenceUrl = redisUrlOf(resolved.appConfig);
+      this.#manager = manager;
+      return manager;
     });
   }
 
@@ -72,13 +117,17 @@ export default class CollaborationServiceProvider {
       // stream in src/observability.ts still carries every failure.
     }
 
-    // `lucidStorage({ schema })` on a connection without schemas (SQLite)
-    // fails the boot here rather than on the first document. Reads the
-    // connection config only; no query is sent.
-    await lucidStorageOf(this.config?.storage)?.assertSchemaSupported();
+    // Resolves config/collaboration.ts (including a configProvider) and runs validation + the
+    // schema check (`lucidStorage({ schema })` on a connection without schemas fails boot here
+    // rather than on the first document — reads the connection config only, no query is sent).
+    const resolved = await this.#bootConfig();
+    const config = resolved.appConfig;
+    // `lucidStorage({ schema })` on a connection without schemas (SQLite) fails the boot here
+    // rather than on the first document. Reads the connection config only; no query is sent.
+    await lucidStorageOf(config.storage)?.assertSchemaSupported();
 
     // Auto-register built-in REST endpoints unless explicitly disabled.
-    const routes = this.config?.routes;
+    const routes = config.routes;
     if (routes?.enabled === false) {
       return;
     }
@@ -116,9 +165,10 @@ export default class CollaborationServiceProvider {
       return;
     }
 
+    const config = await this.#currentAppConfig();
     const manager = await this.app.container.make(CollaborationManager);
 
-    if (this.config?.engine === 'partykit') await this.warnOnOutdatedWorker();
+    if (config.engine === 'partykit') await this.warnOnOutdatedWorker();
 
     const adonisServer = (await this.app.container.make('server')) as {
       getNodeServer?(): import('node:http').Server | undefined;
@@ -132,6 +182,94 @@ export default class CollaborationServiceProvider {
     }
 
     await manager.attach(nodeServer);
+  }
+
+  /**
+   * Live config reload without a redeploy. Without an argument re-resolves the stored
+   * `config/collaboration.ts` source (including a `configProvider`); with one, validates and
+   * applies that config. Delegates to the {@link CollaborationManager} singleton, which keeps its
+   * instance and keeps the previous config serving if resolution/validation/building throws.
+   */
+  async reload(nextConfig?: CollaborationAppConfig): Promise<CollaborationAppConfig> {
+    const manager = this.#manager ?? (await this.app.container.make(CollaborationManager));
+    return manager.reload(nextConfig);
+  }
+
+  #captureRawConfig(): void {
+    if (this.#rawConfigCaptured) return;
+    this.#rawConfig = this.app.config.get<unknown>('collaboration', {});
+    this.#rawConfigCaptured = true;
+  }
+
+  /** The config source as currently exported by `config/collaboration.ts`. */
+  #rawConfigSource(): unknown {
+    this.#captureRawConfig();
+    return this.app.config.get<unknown>('collaboration', this.#rawConfig);
+  }
+
+  /** The app config currently serving: the applied one, else the boot resolution. */
+  async #currentAppConfig(): Promise<CollaborationAppConfig> {
+    if (this.#appliedConfig) return this.#appliedConfig;
+    return (await this.#bootConfig()).appConfig;
+  }
+
+  /** Resolve the config source once for boot. */
+  #bootConfig(): Promise<ResolvedCollaborationConfig> {
+    if (!this.#bootConfigPromise) {
+      this.#bootConfigPromise = this.#resolveInput().then(
+        (resolved) => {
+          this.#appliedConfig = resolved.appConfig;
+          return resolved;
+        },
+        (error) => {
+          this.#bootConfigPromise = undefined;
+          throw error;
+        },
+      );
+    }
+    return this.#bootConfigPromise;
+  }
+
+  /**
+   * Resolve raw config (plain object or `configProvider`), validate it through `defineConfig` and
+   * check what a Lucid storage declares. Does not build any resource.
+   */
+  async #resolveInput(input?: CollaborationAppConfig): Promise<ResolvedCollaborationConfig> {
+    const raw = input !== undefined ? input : this.#rawConfigSource();
+    const resolvedRaw = ((await configProvider.resolve<CollaborationAppConfig>(this.app, raw)) ??
+      raw) as CollaborationAppConfig | undefined;
+    const appConfig = defineConfig(
+      (resolvedRaw ?? {}) as CollaborationAppConfigFor<never>,
+    ) as CollaborationAppConfig;
+    // A Lucid storage with a schema on a connection that cannot have schemas (SQLite) fails
+    // before anything is swapped. Reads connection config only; no query is sent.
+    await lucidStorageOf(appConfig.storage)?.assertSchemaSupported();
+    // What it runs on, for telescope's Architecture page (refined with the app's database/redis
+    // config; defineConfig already attached the storage/partykit part).
+    describeStackUse(appConfig, collaborationStackUses(appConfig, this.app.config));
+    return { appConfig, managerConfig: managerConfigFrom(appConfig) };
+  }
+
+  /** Resolve the next config for manager.reload(), refusing boot-only structural changes. */
+  async #loadForReload(input?: CollaborationAppConfig): Promise<CollaborationResolvedConfig> {
+    const resolved = await this.#resolveInput(input);
+    if (this.#appliedConfig) {
+      assertReloadable(this.#appliedConfig, resolved.appConfig);
+    }
+    const presenceStore = this.#presenceForNext(resolved.appConfig);
+    return {
+      appConfig: resolved.appConfig,
+      managerConfig: resolved.managerConfig,
+      ...(presenceStore ? { presenceStore } : {}),
+    };
+  }
+
+  /** Reuse the current presence store when redisUrl did not change; build a new one otherwise. */
+  #presenceForNext(appConfig: CollaborationAppConfig): PresenceStore | undefined {
+    const url = redisUrlOf(appConfig);
+    if (url === this.#presenceUrl) return this.#presenceStore;
+    if (!url) return undefined;
+    return new RedisPresenceStore(new Redis(url));
   }
 
   /**
@@ -155,47 +293,81 @@ export default class CollaborationServiceProvider {
 
   async shutdown() {
     setCollaborationLogger(undefined);
-    const manager = await this.app.container.make(CollaborationManager);
-    await manager.close();
+    setCollaborationAppConfigResolver(undefined);
+    try {
+      const manager = this.#manager ?? (await this.app.container.make(CollaborationManager));
+      await manager.close();
+    } catch {
+      // nothing built to close
+    }
+    this.#manager = undefined;
+    this.#presenceStore = undefined;
+    this.#presenceUrl = undefined;
   }
 }
 
-/**
- * App-config keys the manager does not take: `routes` is consumed by `boot()`,
- * and `redisUrl` becomes the manager's `redis`. Every other key is forwarded.
- */
-type AppOnlyConfigKey = 'routes' | 'redisUrl';
+function redisUrlOf(config: CollaborationAppConfig): string | undefined {
+  return typeof config.redisUrl === 'string' && config.redisUrl.length > 0
+    ? config.redisUrl
+    : undefined;
+}
 
 /**
- * Fails the build when the app config gains a key the manager config does not
- * have and nobody decided what to do with it. This used to be an allowlist, and
- * `beginAdmission` / `isEphemeralRoom` were added to both configs but not to the
- * list: declared in `config/collaboration.ts`, accepted by the manager, and
- * silently dropped in between — the app never admitted nor classified a room.
+ * Boot-only wiring: changing the WS `path` would leave the upgrade listener mounted at the old
+ * path, and changing `routes` (enabled/prefix/middleware/resolveUser) would require remounting the
+ * REST endpoints the router already committed. Refuse with the previous config kept.
  */
-type UnforwardedConfigKey = Exclude<
-  keyof CollaborationAppConfig,
-  keyof CollaborationConfig | AppOnlyConfigKey
->;
-const everyAppConfigKeyIsForwarded: [UnforwardedConfigKey] extends [never] ? true : never = true;
-void everyAppConfigKeyIsForwarded;
+function assertReloadable(previous: CollaborationAppConfig, next: CollaborationAppConfig): void {
+  const previousPath = previous.path ?? '/collaboration';
+  const nextPath = next.path ?? '/collaboration';
+  if (previousPath !== nextPath) {
+    throw new Error(
+      `[@adonis-agora/collaboration] reload() cannot change path from "${previousPath}" to "${nextPath}" without a restart.`,
+    );
+  }
+  if (routesKey(previous.routes) !== routesKey(next.routes)) {
+    throw new Error(
+      '[@adonis-agora/collaboration] reload() cannot change routes (enabled/prefix/middleware/resolveUser) without a restart; the REST endpoints are mounted at boot.',
+    );
+  }
+}
 
-/** The manager config the provider builds from `config/collaboration.ts`. */
-export function managerConfigFrom(config: CollaborationAppConfig): CollaborationConfig {
-  const { routes: _routes, redisUrl, ...rest } = config;
-  // Absent and explicitly `undefined` mean the same thing here, and the
-  // manager's optional keys do not accept an explicit `undefined`.
-  const forwarded = Object.fromEntries(
-    Object.entries(rest).filter(([, value]) => value !== undefined),
-  ) as Partial<CollaborationConfig>;
-  return {
-    ...forwarded,
-    engine: config.engine ?? 'yjs',
-    path: config.path ?? '/collaboration',
-    debounce: config.debounce ?? 2000,
-    // Absent tokenSecret means "derive from appKey" — the manager resolves it,
-    // and it must be the manager doing so, because the token route asks it for
-    // the same key.
-    ...(redisUrl ? { redis: { url: redisUrl } } : {}),
-  };
+/** Effective route wiring as a stable string (functions compared by source, so configProviders can rebuild config objects). */
+function routesKey(routes: CollaborationAppConfig['routes']): string {
+  return stableStringify({
+    enabled: routes?.enabled ?? true,
+    prefix: routes?.prefix ?? '/collaboration',
+    middleware: routes?.middleware ?? [],
+    resolveUser: routes?.resolveUser ?? null,
+  });
+}
+
+function stableStringify(value: unknown, seen = new WeakSet<object>()): string {
+  if (value === null) return 'null';
+  const type = typeof value;
+  if (type === 'undefined') return 'undefined';
+  if (type === 'function') return `fn:${(value as () => unknown).toString()}`;
+  if (type === 'string') return `string:${JSON.stringify(value)}`;
+  if (type === 'number') return `number:${String(value)}`;
+  if (type === 'boolean') return `boolean:${String(value)}`;
+  if (type === 'bigint') return `bigint:${String(value)}`;
+  if (type === 'symbol') return `symbol:${String(value)}`;
+  if (type === 'object') {
+    const object = value as object;
+    if (seen.has(object)) return '[circular]';
+    seen.add(object);
+    try {
+      if (Array.isArray(value)) {
+        return `[${value.map((item) => stableStringify(item, seen)).join(',')}]`;
+      }
+      const record = value as Record<string, unknown>;
+      const keys = Object.keys(record).sort();
+      return `{${keys
+        .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key], seen)}`)
+        .join(',')}}`;
+    } finally {
+      seen.delete(object);
+    }
+  }
+  return `${type}:${String(value)}`;
 }

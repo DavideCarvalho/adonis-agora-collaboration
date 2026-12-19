@@ -72,6 +72,65 @@ collaboration.current.comments.list('researches/42/writing', 'text')
 
 Version control works across engines: full-update snapshots (Yjs/PartyKit) or native heads (Automerge). Comments are anchored per space (`text-range`, `canvas-object`, `timestamp`) and persisted via the storage backend.
 
+## Live config reload (config providers)
+
+`config/collaboration.ts` can stay a plain config object, or export a `configProvider` from
+`@adonisjs/core` when values come from a config server / `@adonis-agora/config`:
+
+```ts title="config/collaboration.ts"
+import { configProvider } from '@adonisjs/core'
+import config from '@adonis-agora/config/services/main'
+import { defineConfig, lucidStorage } from '@adonis-agora/collaboration'
+
+export default configProvider.create(async () =>
+  defineConfig({
+    engine: 'yjs',
+    path: '/collaboration',
+    storage: lucidStorage({ connection: 'pg', schema: 'collab' }),
+    redisUrl: config.collaboration.redisUrl,
+    authorize: async (ctx, docName) => {
+      // ...
+      return { canRead: true, canWrite: true, canComment: true }
+    },
+  })
+)
+```
+
+Wire the reload callback where the app starts (for example a preloaded `start/collaboration.ts`):
+
+```ts title="start/collaboration.ts"
+import config from '@adonis-agora/config/services/main'
+import collaboration from '@adonis-agora/collaboration/services/main'
+
+config.onChange('collaboration.*', () => {
+  void collaboration.current.reload().catch((error) => {
+    logger.warn({ err: error }, 'invalid collaboration config; keeping the previous one')
+  })
+})
+```
+
+`collaboration.current.reload()` (also `collaboration.reload()`, the provider's `reload()`, or
+`reload(nextConfig)` with a config passed directly) re-resolves `config/collaboration.ts`
+— running the `configProvider` again — validates through `defineConfig` and the library's checks,
+builds the next config-dependent resources before swapping atomically, and keeps the same
+`CollaborationManager` singleton. Without a config argument it needs the provider (the source of
+`config/collaboration.ts`); a hand-built manager can only `reload(config)`. If resolution,
+validation or building throws, the promise rejects and the previous config keeps serving.
+
+Reload covers the manager's config-dependent pieces: the presence store (rebuilt and the old one
+closed only when `redisUrl` changes; kept when unchanged), comments and storage, and affected
+drivers (rebuilt and closed when `storage`, `redisUrl`, the default `engine`, `debounce`,
+`reauthorizeEveryMs` or `partykit` changes). Hook changes (`authorize`, `documents`, `engineFor`,
+`tokenSecret`, `beginAdmission`, `isEphemeralRoom`) apply to the existing driver without dropping
+live sockets; rotating `tokenSecret` invalidates outstanding tokens, so clients fetch a fresh one.
+Rebuilt drivers close their previous connections and clients reconnect with the new config.
+
+Boot-only wiring is refused with a restart-required error while the previous config stays:
+changing `path` (the WebSocket upgrade path) or `routes` (`enabled` / `prefix` / `middleware` /
+`resolveUser`, mounted on the router during `boot()`) needs a restart. A `configProvider` source
+may return a fresh object on each resolution (its effective config is compared, not object
+identity), and plain config objects keep working unchanged.
+
 ## Client hooks (React)
 
 ```sh

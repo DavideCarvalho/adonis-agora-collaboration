@@ -12,13 +12,16 @@ import { defineDocument } from '../src/documents.js';
  * a declaration the provider silently drops looks configured and behaves as
  * if it were never written.
  */
-function buildManager(config: CollaborationAppConfig): CollaborationManager {
-  let factory: (() => CollaborationManager) | undefined;
+async function buildManager(config: CollaborationAppConfig): Promise<CollaborationManager> {
+  let factory: (() => Promise<CollaborationManager>) | undefined;
   const app = {
     config: { get: () => config },
     container: {
-      singleton(_binding: unknown, resolver: () => CollaborationManager) {
+      singleton(_binding: unknown, resolver: () => Promise<CollaborationManager>) {
         factory = resolver;
+      },
+      make: async () => {
+        throw new Error('nothing to resolve');
       },
     },
   };
@@ -30,7 +33,7 @@ function buildManager(config: CollaborationAppConfig): CollaborationManager {
 
 describe('provider → manager wiring', () => {
   it('forwards declared documents, so their engine applies', async () => {
-    const manager = buildManager({
+    const manager = await buildManager({
       engine: 'yjs',
       documents: { 'whiteboards/:id': defineDocument({ engine: 'automerge' }) },
     });
@@ -40,7 +43,7 @@ describe('provider → manager wiring', () => {
   });
 
   it('forwards declared documents, so their authorize applies', async () => {
-    const manager = buildManager({
+    const manager = await buildManager({
       engine: 'yjs',
       documents: {
         'researches/:id/writing': defineDocument<{ id: string }>({
@@ -62,7 +65,7 @@ describe('provider → manager wiring', () => {
   });
 
   it('fails closed for a document no rule matches', async () => {
-    const manager = buildManager({
+    const manager = await buildManager({
       engine: 'yjs',
       documents: { 'researches/:id/writing': defineDocument({ authorize: async () => allow() }) },
     });
@@ -97,7 +100,7 @@ describe('provider → manager wiring', () => {
   });
 
   it('a manager built by the provider refuses to persist an ephemeral room', async () => {
-    const manager = buildManager({
+    const manager = await buildManager({
       engine: 'yjs',
       isEphemeralRoom: (docName) => docName.startsWith('writing/'),
     });

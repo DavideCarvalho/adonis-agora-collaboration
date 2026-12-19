@@ -63,6 +63,14 @@ export class AutomergeDriver implements CollaborationDriver {
 
   private rooms = new Map<string, Room>();
   private wss?: WebSocketServer;
+  private upgradeServer: import('node:http').Server | undefined;
+  private upgradeListener:
+    | ((
+        request: import('node:http').IncomingMessage,
+        socket: import('node:net').Socket,
+        head: Buffer,
+      ) => void)
+    | undefined;
   private readonly options: SelfHostedDriverOptions;
   private readonly storage: CollaborationStorage;
   private pendingSaves = new Map<string, PendingSave>();
@@ -223,7 +231,7 @@ export class AutomergeDriver implements CollaborationDriver {
     const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
 
-    server.on('upgrade', (request, socket, head) => {
+    const listener: NonNullable<AutomergeDriver['upgradeListener']> = (request, socket, head) => {
       const url = new URL(request.url ?? '/', 'http://localhost');
       if (url.pathname !== path) return;
 
@@ -330,7 +338,10 @@ export class AutomergeDriver implements CollaborationDriver {
           ws.close(4500, 'could not open the document');
         }
       });
-    });
+    };
+    this.upgradeServer = server;
+    this.upgradeListener = listener;
+    server.on('upgrade', listener);
   }
 
   /**
@@ -559,6 +570,12 @@ export class AutomergeDriver implements CollaborationDriver {
   }
 
   async close(): Promise<void> {
+    // Stop accepting new upgrades at the old path before tearing down.
+    if (this.upgradeServer && this.upgradeListener) {
+      this.upgradeServer.off('upgrade', this.upgradeListener);
+      this.upgradeServer = undefined;
+      this.upgradeListener = undefined;
+    }
     // Edits still inside their debounce are written, not dropped.
     await Promise.all([...this.pendingSaves.keys()].map((docName) => this.persistNow(docName)));
     await Promise.all(this.savesInFlight.values());

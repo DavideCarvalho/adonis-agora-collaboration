@@ -83,8 +83,24 @@ interface AppConfigShape {
 }
 
 let cachedAppConfig: AppConfigShape | undefined;
+let appConfigResolver: (() => AppConfigShape | Promise<AppConfigShape>) | undefined;
+
+/**
+ * Installs the app-config reader used by the built-in routes (the provider passes the resolved
+ * config, so a `configProvider` is respected and reloads are reflected on the next request).
+ * Passing `undefined` restores the default app.config read.
+ *
+ * @internal
+ */
+export function setCollaborationAppConfigResolver(
+  resolver: (() => AppConfigShape | Promise<AppConfigShape>) | undefined,
+): void {
+  appConfigResolver = resolver;
+  if (resolver) cachedAppConfig = undefined;
+}
 
 async function readAppConfig(): Promise<AppConfigShape> {
+  if (appConfigResolver) return (await appConfigResolver()) ?? {};
   if (cachedAppConfig) return cachedAppConfig;
   try {
     // Dynamic + optional: unavailable in plain unit tests.
