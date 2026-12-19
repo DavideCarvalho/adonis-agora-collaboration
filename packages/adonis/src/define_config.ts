@@ -1,7 +1,9 @@
 import type { CollabDocumentDeclaration, DocumentParams } from './documents.js';
 import type { ResolveUserFn } from './http/types.js';
 import { collaborationStackUses, describeStackUse } from './stack.js';
-import type { CollaborationConfig, PartyKitConfig } from './types.js';
+import type { CollaborationConfig, CollaborationEngine, PartyKitConfig } from './types.js';
+
+const ENGINES: readonly CollaborationEngine[] = ['yjs', 'automerge', 'partykit', 'partyserver'];
 
 /**
  * Shape of the `config/collaboration.ts` published by the stub — the
@@ -15,6 +17,11 @@ export type CollaborationAppConfig = {
   path?: string;
   redisUrl?: string;
   debounce?: number;
+  /**
+   * Self-hosted `yjs` engine only: how old a socket's permission may get before
+   * `authorize` runs again (ms, default 30000; 0 = handshake only).
+   */
+  reauthorizeEveryMs?: CollaborationConfig['reauthorizeEveryMs'];
   /**
    * Signing key for collaboration tokens. Defaults to a key derived from the
    * app's `appKey` — set this only for a dedicated secret.
@@ -77,9 +84,161 @@ export type CollaborationAppConfigFor<Pattern extends string> = Omit<
 export function defineConfig<Pattern extends string = never>(
   config: CollaborationAppConfigFor<Pattern>,
 ): CollaborationAppConfigFor<Pattern> {
+  assertCollaborationConfig(config);
   // What it runs on, for telescope's Architecture page. The provider refines it at register, once
   // the app's config names the default Lucid connection and the Redis connections.
   return describeStackUse(config, collaborationStackUses(config));
+}
+
+/**
+ * Runtime checks shared by `defineConfig` and `reload()`. Types already reject most of these in
+ * TypeScript, but `config/collaboration.ts` may be fed by a config server / `@adonis-agora/config`
+ * (plain JSON at runtime), so a wrong value has to fail before anything is built or swapped.
+ */
+export function assertCollaborationConfig(
+  config: unknown,
+): asserts config is CollaborationAppConfig {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(
+      '[@adonis-agora/collaboration] config/collaboration.ts must export a config object (or a configProvider resolving to one)',
+    );
+  }
+  const c = config as CollaborationAppConfig;
+  if (c.engine !== undefined && !ENGINES.includes(c.engine)) {
+    throw new Error(
+      `[@adonis-agora/collaboration] invalid engine ${JSON.stringify(c.engine)} — expected one of ${ENGINES.join(', ')}`,
+    );
+  }
+  if (c.engineFor !== undefined && typeof c.engineFor !== 'function') {
+    throw new Error('[@adonis-agora/collaboration] engineFor must be a function');
+  }
+  if (c.authorize !== undefined && typeof c.authorize !== 'function') {
+    throw new Error('[@adonis-agora/collaboration] authorize must be a function');
+  }
+  if (c.beginAdmission !== undefined && typeof c.beginAdmission !== 'function') {
+    throw new Error('[@adonis-agora/collaboration] beginAdmission must be a function');
+  }
+  if (c.isEphemeralRoom !== undefined && typeof c.isEphemeralRoom !== 'function') {
+    throw new Error('[@adonis-agora/collaboration] isEphemeralRoom must be a function');
+  }
+  if (c.path !== undefined && (typeof c.path !== 'string' || !c.path.startsWith('/'))) {
+    throw new Error(
+      `[@adonis-agora/collaboration] path must be a string starting with "/" (got ${JSON.stringify(c.path)})`,
+    );
+  }
+  if (
+    c.debounce !== undefined &&
+    (typeof c.debounce !== 'number' || !Number.isFinite(c.debounce) || c.debounce < 0)
+  ) {
+    throw new Error(
+      `[@adonis-agora/collaboration] debounce must be a non-negative finite number (got ${JSON.stringify(c.debounce)})`,
+    );
+  }
+  if (
+    c.reauthorizeEveryMs !== undefined &&
+    (typeof c.reauthorizeEveryMs !== 'number' ||
+      !Number.isFinite(c.reauthorizeEveryMs) ||
+      c.reauthorizeEveryMs < 0)
+  ) {
+    throw new Error(
+      `[@adonis-agora/collaboration] reauthorizeEveryMs must be a non-negative finite number (got ${JSON.stringify(c.reauthorizeEveryMs)})`,
+    );
+  }
+  if (c.tokenSecret !== undefined && typeof c.tokenSecret !== 'string') {
+    throw new Error('[@adonis-agora/collaboration] tokenSecret must be a string');
+  }
+  if (c.redisUrl !== undefined && typeof c.redisUrl !== 'string') {
+    throw new Error('[@adonis-agora/collaboration] redisUrl must be a string');
+  }
+  if (c.partykit !== undefined) {
+    if (c.partykit === null || typeof c.partykit !== 'object' || Array.isArray(c.partykit)) {
+      throw new Error('[@adonis-agora/collaboration] partykit must be an object');
+    }
+    if (c.partykit.roomHost !== undefined && typeof c.partykit.roomHost !== 'string') {
+      throw new Error('[@adonis-agora/collaboration] partykit.roomHost must be a string');
+    }
+    if (c.partykit.party !== undefined && typeof c.partykit.party !== 'string') {
+      throw new Error('[@adonis-agora/collaboration] partykit.party must be a string');
+    }
+    if (c.partykit.jwtSecret !== undefined && typeof c.partykit.jwtSecret !== 'string') {
+      throw new Error('[@adonis-agora/collaboration] partykit.jwtSecret must be a string');
+    }
+    if (c.partykit.workerSecret !== undefined && typeof c.partykit.workerSecret !== 'string') {
+      throw new Error('[@adonis-agora/collaboration] partykit.workerSecret must be a string');
+    }
+    if (
+      c.partykit.fetchTimeoutMs !== undefined &&
+      (typeof c.partykit.fetchTimeoutMs !== 'number' || !Number.isFinite(c.partykit.fetchTimeoutMs))
+    ) {
+      throw new Error('[@adonis-agora/collaboration] partykit.fetchTimeoutMs must be a number');
+    }
+  }
+  const engine = c.engine ?? 'yjs';
+  if (
+    (engine === 'partykit' || engine === 'partyserver') &&
+    (!c.partykit || typeof c.partykit.roomHost !== 'string' || c.partykit.roomHost.length === 0)
+  ) {
+    throw new Error(
+      `[@adonis-agora/collaboration] engine "${engine}" requires partykit.roomHost (the deployment host, e.g. my-app.partykit.dev)`,
+    );
+  }
+  if (c.routes !== undefined) {
+    if (c.routes === null || typeof c.routes !== 'object' || Array.isArray(c.routes)) {
+      throw new Error('[@adonis-agora/collaboration] routes must be an object');
+    }
+    if (c.routes.enabled !== undefined && typeof c.routes.enabled !== 'boolean') {
+      throw new Error('[@adonis-agora/collaboration] routes.enabled must be a boolean');
+    }
+    if (c.routes.prefix !== undefined && typeof c.routes.prefix !== 'string') {
+      throw new Error('[@adonis-agora/collaboration] routes.prefix must be a string');
+    }
+    if (c.routes.middleware !== undefined && !Array.isArray(c.routes.middleware)) {
+      throw new Error('[@adonis-agora/collaboration] routes.middleware must be an array');
+    }
+    if (c.routes.resolveUser !== undefined && typeof c.routes.resolveUser !== 'function') {
+      throw new Error('[@adonis-agora/collaboration] routes.resolveUser must be a function');
+    }
+  }
+}
+
+/**
+ * App-config keys the manager does not take: `routes` is consumed by the provider's boot (HTTP
+ * route mounting), and `redisUrl` becomes the manager's `redis.url`. Every other key is forwarded.
+ */
+type AppOnlyConfigKey = 'routes' | 'redisUrl';
+
+/**
+ * Fails the build when the app config gains a key the manager config does not have and nobody
+ * decided what to do with it.
+ */
+type UnforwardedConfigKey = Exclude<
+  keyof CollaborationAppConfig,
+  keyof CollaborationConfig | AppOnlyConfigKey
+>;
+const everyAppConfigKeyIsForwarded: [UnforwardedConfigKey] extends [never] ? true : never = true;
+void everyAppConfigKeyIsForwarded;
+
+/**
+ * The manager config built from `config/collaboration.ts` (or from a direct `reload(config)`).
+ * Drops the provider-only `routes` and translates `redisUrl` into the manager's `redis`.
+ */
+export function managerConfigFrom(config: CollaborationAppConfig): CollaborationConfig {
+  const { routes: _routes, redisUrl, ...rest } = config;
+  // Absent and explicitly `undefined` mean the same thing here, and the
+  // manager's optional keys do not accept an explicit `undefined`.
+  const forwarded = Object.fromEntries(
+    Object.entries(rest).filter(([, value]) => value !== undefined),
+  ) as Partial<CollaborationConfig>;
+  return {
+    ...forwarded,
+    engine: config.engine ?? 'yjs',
+    path: config.path ?? '/collaboration',
+    debounce: config.debounce ?? 2000,
+    // Absent tokenSecret means "derive from appKey" — the manager resolves it,
+    // and it must be the manager doing so, because the token route asks it for
+    // the same key.
+    ...(redisUrl ? { redis: { url: redisUrl } } : {}),
+  };
 }
 
 /**

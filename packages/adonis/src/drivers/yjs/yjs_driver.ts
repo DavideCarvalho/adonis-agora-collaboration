@@ -83,6 +83,14 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
   /** What {@link hocuspocus} is built with: every hook the driver installs. */
   private readonly hocuspocusConfig: Partial<Configuration>;
   private wss?: WebSocketServer;
+  private upgradeServer: import('node:http').Server | undefined;
+  private upgradeListener:
+    | ((
+        request: import('node:http').IncomingMessage,
+        socket: import('node:net').Socket,
+        head: Buffer,
+      ) => void)
+    | undefined;
   private readonly options: SelfHostedDriverOptions;
   private readonly storage: CollaborationStorage;
   /**
@@ -526,7 +534,7 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
     const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
 
-    server.on('upgrade', (request, socket, head) => {
+    const listener: NonNullable<YjsDriver['upgradeListener']> = (request, socket, head) => {
       const parsed = new URL(request.url ?? '/', 'http://localhost');
       if (parsed.pathname !== path) return;
 
@@ -566,7 +574,10 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
           reportCollaborationError({ scope: 'transport', operation: 'websocket', error });
         });
       });
-    });
+    };
+    this.upgradeServer = server;
+    this.upgradeListener = listener;
+    server.on('upgrade', listener);
   }
 
   async getDocumentState(docName: string): Promise<Uint8Array> {
@@ -769,6 +780,12 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
   }
 
   async close(): Promise<void> {
+    // Stop accepting new upgrades at the old path before tearing down.
+    if (this.upgradeServer && this.upgradeListener) {
+      this.upgradeServer.off('upgrade', this.upgradeListener);
+      this.upgradeServer = undefined;
+      this.upgradeListener = undefined;
+    }
     // Persists pending docs and closes connections (the Hocuspocus class has
     // no destroy — the embedded Server does).
     // An `attach` still loading the engine finishes first, so its sockets are closed too.
