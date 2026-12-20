@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration-client
 
+## 1.0.2
+
+### Patch Changes
+
+- fix(deps): update hocuspocus monorepo to v4.11.0 ([#276](https://github.com/DavideCarvalho/adonis-agora-collaboration/issues/276))
+
 ## 1.0.1
 
 ### Patch Changes
