@@ -184,6 +184,24 @@ document-specific by nature and should live next to the pattern it belongs to.
 engineFor: (docName) => (docName.startsWith('whiteboards/') ? 'automerge' : 'yjs'),
 ```
 
+## Following what people write
+
+With [`@adonis-agora/diagnostics`](/docs/diagnostics), `agora:collaboration:document.stored` says which document
+has new content each time one is saved, for a search index or anything else that follows the text:
+
+```ts title="start/search.ts"
+import { subscribe } from 'node:diagnostics_channel'
+import { scheduleIndexing } from '#services/search'
+
+subscribe('agora:collaboration:document.stored', (message) => {
+  const { docName } = (message as { payload: { docName: string } }).payload
+  scheduleIndexing(docName) // while people type it comes every couple of seconds: wait for a pause
+})
+```
+
+With `@adonis-agora/agent`, [`memorySources.collaboration()`](/docs/agent/memory/sources#documents-written-together)
+does that to give an agent memory of the documents.
+
 ## Naming documents well
 
 The name is a public identifier that shows up in URLs, logs and the presence roster, and it is the
