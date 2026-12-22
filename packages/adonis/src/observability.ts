@@ -90,6 +90,23 @@ export function reportCollaborationWarning(
   console.warn(full, details);
 }
 
+/** Where `@adonis-agora/diagnostics` puts its emitter, read without importing the package. */
+const DIAGNOSTICS_EMIT = Symbol.for('@agora/diagnostics:emit');
+
+/**
+ * Publishes `agora:collaboration:document.stored` once new content of a document is in storage. A
+ * no-op without `@adonis-agora/diagnostics`. Never throws: the document is already saved.
+ */
+export function publishDocumentStored(docName: string): void {
+  const emit = (globalThis as Record<symbol, unknown>)[DIAGNOSTICS_EMIT];
+  if (typeof emit !== 'function') return;
+  try {
+    emit('collaboration', 'document.stored', { docName });
+  } catch {
+    // A subscriber's failure is not a failed save.
+  }
+}
+
 /** Reports a failure to the logger and/or the event stream. Never throws. */
 export function reportCollaborationError(event: CollabErrorEvent): void {
   const where = event.docName ? ` for document "${event.docName}"` : '';
