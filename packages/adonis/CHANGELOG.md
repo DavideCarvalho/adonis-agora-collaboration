@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration
 
+## 1.1.3
+
+### Patch Changes
+
+- fix(deps): update dependency ws to v8.23.4 ([#286](https://github.com/DavideCarvalho/adonis-agora-collaboration/issues/286))
+
 ## 1.1.2
 
 ### Patch Changes
