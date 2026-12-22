@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration
 
+## 1.2.0
+
+### Minor Changes
+
+- [#289](https://github.com/DavideCarvalho/adonis-agora-collaboration/pull/289) [`5b78840`](https://github.com/DavideCarvalho/adonis-agora-collaboration/commit/5b788407051d3903d803cccb1b6d700e7ec874f3) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - With `@adonis-agora/diagnostics` installed, `agora:collaboration:document.stored` is published with `{ docName }` each time new content of a document is saved, so an app can keep a search index or an agent's memory up to date.
+
 ## 1.1.4
 
 ### Patch Changes
