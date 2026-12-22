@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration
 
+## 1.1.4
+
+### Patch Changes
+
+- [#288](https://github.com/DavideCarvalho/adonis-agora-collaboration/pull/288) [`e924e6a`](https://github.com/DavideCarvalho/adonis-agora-collaboration/commit/e924e6ac476fbc7c2a781f82cd65951af0220bf7) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - perf: cut Redis commands for presence (join 6 → 4, list 4 → 2, leave 4 → 2, refresh tick 10 → 4 per document, idle 2.5 → 1.0 billable commands/s for 5 open docs) by using pipelines instead of MULTI/EXEC and batching member writes into one HSET and one ZADD.
+
 ## 1.1.3
 
 ### Patch Changes
