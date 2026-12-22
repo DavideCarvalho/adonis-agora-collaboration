@@ -160,7 +160,16 @@ async function runChild(root) {
     async (store) => {
       for (const m of members) await store.join('docs/prune', m);
       const old = Date.now() - 120_000;
+      // Mark u_1 stale in both the 1.x layout (stamp zset) and the 2.x layout (seenAt in value).
       await admin.zadd('collab:presence:docs/prune:seen', old, 'u_1');
+      const raw = await admin.hget('collab:presence:docs/prune', 'u_1');
+      if (raw) {
+        await admin.hset(
+          'collab:presence:docs/prune',
+          'u_1',
+          JSON.stringify({ ...JSON.parse(raw), seenAt: old }),
+        );
+      }
     },
     async (store) => {
       await store.list('docs/prune');

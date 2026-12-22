@@ -108,7 +108,7 @@ describe('RedisPresenceStore', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('lists entries written without a stamp', async () => {
+  it('lists legacy entries written without seenAt', async () => {
     const store = instance();
     await admin.hset(HASH, 'u_plain', JSON.stringify({ userId: 'u_plain' }));
     await admin.expire(HASH, 60);
@@ -116,13 +116,16 @@ describe('RedisPresenceStore', () => {
     expect(await ids(store)).toEqual(['u_plain']);
   });
 
-  it('keeps the stored member format', async () => {
+  it('stores the member JSON with seenAt in a single hash', async () => {
     const store = instance();
     await store.join(DOC, { userId: 'u_1', name: 'Ana' });
 
-    expect(await admin.hgetall(HASH)).toEqual({
-      u_1: JSON.stringify({ userId: 'u_1', name: 'Ana' }),
-    });
+    const stored = await admin.hgetall(HASH);
+    expect(Object.keys(stored)).toEqual(['u_1']);
+    const parsed = JSON.parse(stored.u_1!) as Record<string, unknown>;
+    expect(parsed).toEqual({ userId: 'u_1', name: 'Ana', seenAt: expect.any(Number) });
+    expect(Date.now() - (parsed.seenAt as number)).toBeLessThan(5_000);
+    expect(await admin.exists(`${HASH}:seen`)).toBe(0);
   });
 
   it('re-stamps every open document in one round trip per tick', async () => {
@@ -142,12 +145,12 @@ describe('RedisPresenceStore', () => {
     expect(multi).not.toHaveBeenCalled();
     for (const [i, doc] of docs.entries()) {
       expect((await store.list(doc)).map((member) => member.userId)).toEqual([`u_${i}`]);
-      expect(await admin.ttl(`collab:presence:${doc}`)).toBeGreaterThan(0);
-      expect(await admin.ttl(`collab:presence:${doc}:seen`)).toBeGreaterThan(0);
+      expect(await admin.ttl(`collab:presence:${doc}`)).toBeGreaterThan(60);
+      expect(await admin.exists(`collab:presence:${doc}:seen`)).toBe(0);
     }
   });
 
-  it('writes join, list and leave as plain pipelines, never MULTI/EXEC', async () => {
+  it('never uses MULTI/EXEC and pipelines join writes', async () => {
     const redis = new Redis(url);
     const store = new RedisPresenceStore(redis);
     stores.push(store);
@@ -158,11 +161,11 @@ describe('RedisPresenceStore', () => {
     await store.list(DOC);
     await store.leave(DOC, 'u_1');
 
-    expect(pipeline).toHaveBeenCalledTimes(3);
+    expect(pipeline).toHaveBeenCalledTimes(1);
     expect(multi).not.toHaveBeenCalled();
   });
 
-  it('stamps each member with one HSET, one ZADD and two EXPIREs', async () => {
+  it('stamps each member with one HSET and one EXPIRE', async () => {
     const redis = new Redis(url);
     const store = new RedisPresenceStore(redis);
     stores.push(store);
@@ -185,10 +188,10 @@ describe('RedisPresenceStore', () => {
     });
 
     await store.join(DOC, { userId: 'u_1', name: 'Ana' });
-    expect(commands).toEqual(['hset', 'zadd', 'expire', 'expire', 'exec']);
+    expect(commands).toEqual(['hset', 'expire', 'exec']);
     commands.length = 0;
     await store.join(DOC, { userId: 'u_2' });
-    expect(commands).toEqual(['hset', 'zadd', 'expire', 'expire', 'exec']);
+    expect(commands).toEqual(['hset', 'expire', 'exec']);
     expect(await ids(store)).toEqual(['u_1', 'u_2']);
   });
 
@@ -198,12 +201,14 @@ describe('RedisPresenceStore', () => {
     await store.join('researches/broken/writing', { userId: 'u_b' });
     await store.join(DOC, { userId: 'u_1' });
 
-    // Break one document: its stamps key now holds the wrong type, so its ZADD fails.
-    await admin.del('collab:presence:researches/broken/writing:seen');
-    await admin.set('collab:presence:researches/broken/writing:seen', 'oops');
+    // Break one document: its hash key now holds the wrong type, so its HSET fails.
+    await admin.del('collab:presence:researches/broken/writing');
+    await admin.set('collab:presence:researches/broken/writing', 'oops');
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(await ids(store)).toEqual(['u_1']);
-    expect(await admin.ttl(`${HASH}:seen`)).toBeGreaterThan(0);
+    const raw = await admin.hget(HASH, 'u_1');
+    expect(JSON.parse(raw!).seenAt).toBe(Date.now());
+    expect(await admin.get('collab:presence:researches/broken/writing')).toBe('oops');
   });
 });

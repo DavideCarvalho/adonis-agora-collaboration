@@ -17,37 +17,29 @@ export interface PresenceMember {
   avatarUrl?: string | null;
 }
 
+/** A member is listed while it has been confirmed within this window. */
 const TTL_SECONDS = 60;
 /** How often a live instance re-stamps the members it holds. */
 const REFRESH_INTERVAL_MS = (TTL_SECONDS * 1000) / 3;
-
 /**
- * Drops the members whose stamp is older than the cutoff — read again inside
- * the script, so a member re-stamped since the list read stays.
- * KEYS: members hash, stamps zset. ARGV: cutoff, then the user ids.
+ * TTL of the whole presence hash. Longer than the member window so the key
+ * outlives the last confirmed member and `list()` can prune it, instead of the
+ * key silently vanishing while other members are still valid.
  */
-const PRUNE_SCRIPT = `
-local removed = 0
-for i = 2, #ARGV do
-  local seen = redis.call('ZSCORE', KEYS[2], ARGV[i])
-  if seen and tonumber(seen) < tonumber(ARGV[1]) then
-    redis.call('HDEL', KEYS[1], ARGV[i])
-    redis.call('ZREM', KEYS[2], ARGV[i])
-    removed = removed + 1
-  end
-end
-return removed
-`;
+const KEY_TTL_SECONDS = TTL_SECONDS * 3;
+
+/** A member as stored in the hash: the public member plus its last confirmation time. */
+type StoredPresenceMember = PresenceMember & { seenAt?: number };
 
 /**
- * Redis-backed presence store. One hash of members per document, plus a
- * sorted set stamping when each member was last confirmed. A member whose
- * stamp is older than the TTL is not listed (and is pruned on the read), so
- * the users of an instance that died without running its disconnects drop
- * out even while others keep the document busy. Every live instance
- * re-stamps the members it holds on an interval, which keeps them listed
- * for as long as they stay connected. A member with no stamp is governed by
- * the TTL of the whole key alone.
+ * Redis-backed presence store. One hash per document: each field is a member
+ * JSON value carrying `seenAt`, the epoch-ms when its instance last confirmed
+ * it. `list()` hides (and prunes) members whose `seenAt` is older than the
+ * TTL, so the users of an instance that died without running its disconnects
+ * drop out even while others keep the document busy. Every live instance
+ * re-stamps the members it holds on an interval, which keeps them listed for
+ * as long as they stay connected. Legacy entries without `seenAt` are listed
+ * and governed by the TTL of the whole key alone.
  */
 export class RedisPresenceStore implements PresenceStore {
   /** Members joined through this instance, by document and user. */
@@ -58,10 +50,6 @@ export class RedisPresenceStore implements PresenceStore {
 
   private key(docName: string): string {
     return `collab:presence:${docName}`;
-  }
-
-  private seenKey(docName: string): string {
-    return `collab:presence:${docName}:seen`;
   }
 
   async join(docName: string, member: PresenceMember): Promise<void> {
@@ -80,44 +68,33 @@ export class RedisPresenceStore implements PresenceStore {
     members?.delete(userId);
     if (members?.size === 0) this.local.delete(docName);
     if (this.local.size === 0) this.stopRefreshing();
-    await this.redis
-      .pipeline()
-      .hdel(this.key(docName), userId)
-      .zrem(this.seenKey(docName), userId)
-      .exec();
+    await this.redis.hdel(this.key(docName), userId);
   }
 
   async list(docName: string): Promise<PresenceMember[]> {
     const key = this.key(docName);
-    const seenKey = this.seenKey(docName);
-    const results = await this.redis
-      .pipeline()
-      .hgetall(key)
-      .zrange(seenKey, '0', '-1', 'WITHSCORES')
-      .exec();
-    const entries = (results?.[0]?.[1] ?? {}) as Record<string, string>;
-    const stamps = (results?.[1]?.[1] ?? []) as string[];
-
-    const seen = new Map<string, number>();
-    for (let i = 0; i < stamps.length; i += 2) seen.set(stamps[i]!, Number(stamps[i + 1]));
+    const entries = (await this.redis.hgetall(key)) as Record<string, string>;
 
     const cutoff = Date.now() - TTL_SECONDS * 1000;
     const members: PresenceMember[] = [];
     const expired: string[] = [];
     for (const [userId, value] of Object.entries(entries)) {
-      const stampedAt = seen.get(userId);
-      if (stampedAt !== undefined && stampedAt < cutoff) {
+      let parsed: StoredPresenceMember;
+      try {
+        parsed = JSON.parse(value) as StoredPresenceMember;
+      } catch {
+        // Entrada corrompida/parcial — ignora.
+        continue;
+      }
+      if (typeof parsed.seenAt === 'number' && parsed.seenAt < cutoff) {
         expired.push(userId);
         continue;
       }
-      try {
-        members.push(JSON.parse(value) as PresenceMember);
-      } catch {
-        // Entrada corrompida/parcial — ignora.
-      }
+      delete parsed.seenAt;
+      members.push(parsed);
     }
     if (expired.length > 0) {
-      await this.redis.eval(PRUNE_SCRIPT, 2, key, seenKey, String(cutoff), ...expired);
+      await this.redis.hdel(key, ...expired);
     }
     return members;
   }
@@ -127,7 +104,7 @@ export class RedisPresenceStore implements PresenceStore {
     await this.redis.quit();
   }
 
-  /** Writes `members` with a fresh stamp and extends both keys' TTL. */
+  /** Writes `members` with a fresh stamp and extends the key's TTL. */
   private async stamp(docName: string, members: PresenceMember[]): Promise<void> {
     const pipeline = this.redis.pipeline();
     this.queueStamp(pipeline, docName, members);
@@ -136,10 +113,9 @@ export class RedisPresenceStore implements PresenceStore {
 
   /**
    * Queues the commands of one stamp (see `stamp`) onto `commands`: one
-   * multi-field HSET, one variadic ZADD and two EXPIREs. No MULTI/EXEC — the
-   * hash and the stamp set are independent keys, each write is atomic on its
-   * own, and dropping the transaction wrapper saves two billable commands per
-   * document write.
+   * multi-field HSET (each value carries `seenAt`) and one EXPIRE. No separate
+   * stamp set and no MULTI/EXEC — the hash is the single source of truth and
+   * every write is atomic on its own.
    */
   private queueStamp(
     commands: ChainableCommander,
@@ -147,19 +123,15 @@ export class RedisPresenceStore implements PresenceStore {
     members: PresenceMember[],
   ): ChainableCommander {
     const key = this.key(docName);
-    const seenKey = this.seenKey(docName);
     const now = Date.now();
     if (members.length > 0) {
       const fields: string[] = [];
-      const scored: (string | number)[] = [];
       for (const member of members) {
-        fields.push(member.userId, JSON.stringify(member));
-        scored.push(now, member.userId);
+        fields.push(member.userId, JSON.stringify({ ...member, seenAt: now }));
       }
       commands.hset(key, ...fields);
-      commands.zadd(seenKey, ...scored);
     }
-    return commands.expire(key, TTL_SECONDS).expire(seenKey, TTL_SECONDS);
+    return commands.expire(key, KEY_TTL_SECONDS);
   }
 
   private startRefreshing(): void {
@@ -176,9 +148,9 @@ export class RedisPresenceStore implements PresenceStore {
   /**
    * Re-stamps every member this instance holds, so they outlive the TTL while connected.
    *
-   * Every document is four commands (HSET, ZADD, EXPIRE, EXPIRE) and all documents travel
-   * in a single pipeline — one write and one round trip per tick. A failed document does
-   * not stop the others; its refresh is retried on the next tick.
+   * Every document is two commands (HSET, EXPIRE) and all documents travel in a single
+   * pipeline — one write and one round trip per tick. A failed document does not stop the
+   * others; its refresh is retried on the next tick.
    */
   private async refresh(): Promise<void> {
     if (this.local.size === 0) return;
