@@ -14,7 +14,7 @@ import { AutomergeDriver } from './drivers/automerge/automerge_driver.js';
 import { PartyKitDriver } from './drivers/partykit/partykit_driver.js';
 import { resolveStorage } from './drivers/shared.js';
 import { YjsDriver } from './drivers/yjs/yjs_driver.js';
-import { reportCollaborationWarning } from './observability.js';
+import { publishDocumentStored, reportCollaborationWarning } from './observability.js';
 import { CommentService } from './services/comment_service.js';
 import {
   type PresenceMember,
@@ -629,6 +629,7 @@ export class CollaborationManager {
       );
     }
     await this.config.storage.saveDocument(docName, state);
+    publishDocumentStored(docName);
   }
 
   /**

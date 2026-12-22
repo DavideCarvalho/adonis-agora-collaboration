@@ -352,8 +352,8 @@ throws, which would turn the observability hook into a second outage.
 With [`@adonis-agora/diagnostics`](/docs/diagnostics) installed, `agora:collaboration:document.stored`
 is published with `{ docName }` each time new content of a document is saved — for a search index, or
 an agent's memory. It carries no content: read it with `getDocumentText`. While people type it comes
-every couple of seconds, so wait for a pause before doing anything expensive. Documents of the
-PartyKit driver live at the edge, and only a restored version publishes it.
+every couple of seconds, so wait for a pause before doing anything expensive. With the
+PartyKit driver, it comes when the worker saves its snapshot in your app.
 
 A denial and an evaluation failure stay distinct all the way to the client. On the Yjs handshake the
 former is a `CollabForbiddenError` and the latter a `CollabAuthorizationError`; on the Automerge
