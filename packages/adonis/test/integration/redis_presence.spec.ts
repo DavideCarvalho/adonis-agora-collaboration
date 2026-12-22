@@ -147,6 +147,51 @@ describe('RedisPresenceStore', () => {
     }
   });
 
+  it('writes join, list and leave as plain pipelines, never MULTI/EXEC', async () => {
+    const redis = new Redis(url);
+    const store = new RedisPresenceStore(redis);
+    stores.push(store);
+    const pipeline = vi.spyOn(redis, 'pipeline');
+    const multi = vi.spyOn(redis, 'multi');
+
+    await store.join(DOC, { userId: 'u_1', name: 'Ana' });
+    await store.list(DOC);
+    await store.leave(DOC, 'u_1');
+
+    expect(pipeline).toHaveBeenCalledTimes(3);
+    expect(multi).not.toHaveBeenCalled();
+  });
+
+  it('stamps each member with one HSET, one ZADD and two EXPIREs', async () => {
+    const redis = new Redis(url);
+    const store = new RedisPresenceStore(redis);
+    stores.push(store);
+    const pipeline = redis.pipeline.bind(redis);
+    const commands: string[] = [];
+    vi.spyOn(redis, 'pipeline').mockImplementation(() => {
+      const chain = pipeline();
+      for (const name of ['hset', 'zadd', 'expire', 'exec']) {
+        const original = (chain as unknown as Record<string, (...args: unknown[]) => unknown>)[
+          name
+        ].bind(chain);
+        (chain as unknown as Record<string, (...args: unknown[]) => unknown>)[name] = (
+          ...args: unknown[]
+        ) => {
+          commands.push(name);
+          return original(...args);
+        };
+      }
+      return chain;
+    });
+
+    await store.join(DOC, { userId: 'u_1', name: 'Ana' });
+    expect(commands).toEqual(['hset', 'zadd', 'expire', 'expire', 'exec']);
+    commands.length = 0;
+    await store.join(DOC, { userId: 'u_2' });
+    expect(commands).toEqual(['hset', 'zadd', 'expire', 'expire', 'exec']);
+    expect(await ids(store)).toEqual(['u_1', 'u_2']);
+  });
+
   it('still re-stamps the other documents when one document fails', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     const store = instance();

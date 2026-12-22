@@ -81,7 +81,7 @@ export class RedisPresenceStore implements PresenceStore {
     if (members?.size === 0) this.local.delete(docName);
     if (this.local.size === 0) this.stopRefreshing();
     await this.redis
-      .multi()
+      .pipeline()
       .hdel(this.key(docName), userId)
       .zrem(this.seenKey(docName), userId)
       .exec();
@@ -91,7 +91,7 @@ export class RedisPresenceStore implements PresenceStore {
     const key = this.key(docName);
     const seenKey = this.seenKey(docName);
     const results = await this.redis
-      .multi()
+      .pipeline()
       .hgetall(key)
       .zrange(seenKey, '0', '-1', 'WITHSCORES')
       .exec();
@@ -129,10 +129,18 @@ export class RedisPresenceStore implements PresenceStore {
 
   /** Writes `members` with a fresh stamp and extends both keys' TTL. */
   private async stamp(docName: string, members: PresenceMember[]): Promise<void> {
-    await this.queueStamp(this.redis.multi(), docName, members).exec();
+    const pipeline = this.redis.pipeline();
+    this.queueStamp(pipeline, docName, members);
+    await pipeline.exec();
   }
 
-  /** Queues the commands of one stamp (see `stamp`) onto `commands`. */
+  /**
+   * Queues the commands of one stamp (see `stamp`) onto `commands`: one
+   * multi-field HSET, one variadic ZADD and two EXPIREs. No MULTI/EXEC — the
+   * hash and the stamp set are independent keys, each write is atomic on its
+   * own, and dropping the transaction wrapper saves two billable commands per
+   * document write.
+   */
   private queueStamp(
     commands: ChainableCommander,
     docName: string,
@@ -141,9 +149,15 @@ export class RedisPresenceStore implements PresenceStore {
     const key = this.key(docName);
     const seenKey = this.seenKey(docName);
     const now = Date.now();
-    for (const member of members) {
-      commands.hset(key, member.userId, JSON.stringify(member));
-      commands.zadd(seenKey, now, member.userId);
+    if (members.length > 0) {
+      const fields: string[] = [];
+      const scored: (string | number)[] = [];
+      for (const member of members) {
+        fields.push(member.userId, JSON.stringify(member));
+        scored.push(now, member.userId);
+      }
+      commands.hset(key, ...fields);
+      commands.zadd(seenKey, ...scored);
     }
     return commands.expire(key, TTL_SECONDS).expire(seenKey, TTL_SECONDS);
   }
@@ -162,23 +176,15 @@ export class RedisPresenceStore implements PresenceStore {
   /**
    * Re-stamps every member this instance holds, so they outlive the TTL while connected.
    *
-   * Every document keeps its own MULTI/EXEC (the same transaction `stamp` sends), but all
-   * of them travel in a single pipeline — one write and one round trip per tick instead of
-   * one per open document. Each document's EXEC succeeds or fails on its own, exactly as
-   * the separate transactions did; failures are ignored either way.
+   * Every document is four commands (HSET, ZADD, EXPIRE, EXPIRE) and all documents travel
+   * in a single pipeline — one write and one round trip per tick. A failed document does
+   * not stop the others; its refresh is retried on the next tick.
    */
   private async refresh(): Promise<void> {
     if (this.local.size === 0) return;
-    // ioredis supports MULTI/EXEC blocks inside a pipeline at runtime; its typings just do
-    // not declare `multi` on the pipeline.
-    const pipeline = this.redis.pipeline() as ChainableCommander & {
-      multi(): ChainableCommander;
-    };
+    const pipeline = this.redis.pipeline();
     for (const [docName, members] of this.local) {
-      pipeline.multi();
       this.queueStamp(pipeline, docName, [...members.values()]);
-      // Inside a pipeline with an open MULTI this only queues the EXEC.
-      void pipeline.exec();
     }
     await pipeline.exec().catch(() => {
       // A failed refresh is retried on the next tick; expiry only needs one to land.
