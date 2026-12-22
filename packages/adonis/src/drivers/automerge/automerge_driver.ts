@@ -1,7 +1,11 @@
 import { WebSocketServer } from 'ws';
 import { verifySelfHostedToken } from '../../auth/token.js';
 import type { CollaborationDriver, SelfHostedDriverOptions } from '../../driver.js';
-import { reportCollaborationError, reportCollaborationWarning } from '../../observability.js';
+import {
+  publishDocumentStored,
+  reportCollaborationError,
+  reportCollaborationWarning,
+} from '../../observability.js';
 import { countVersionsIn } from '../../storage/shared.js';
 import type {
   CollabDiffSummary,
@@ -182,6 +186,7 @@ export class AutomergeDriver implements CollaborationDriver {
     // every cold room, and the app would pay the read every time.
     try {
       await this.storage.saveDocument(docName, seed);
+      publishDocumentStored(docName);
     } catch (error) {
       reportCollaborationError({ scope: 'storage', operation: 'saveDocument', docName, error });
     }
@@ -433,6 +438,7 @@ export class AutomergeDriver implements CollaborationDriver {
       await previous;
       try {
         await this.storage.saveDocument(docName, state);
+        publishDocumentStored(docName);
       } catch (error) {
         reportCollaborationError({ scope: 'storage', operation: 'saveDocument', docName, error });
       }

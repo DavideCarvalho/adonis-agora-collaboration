@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { partyKitServerKey } from '../../auth/partykit_keys.js';
 import { signCollabToken } from '../../auth/token.js';
 import type { CollaborationDriver, PartyKitDriverOptions } from '../../driver.js';
+import { publishDocumentStored } from '../../observability.js';
 import { countVersionsIn } from '../../storage/shared.js';
 import type {
   CollabDiffSummary,
@@ -203,6 +204,7 @@ export class PartyKitDriver implements CollaborationDriver {
       throw new PartyKitRoomError(response.status, await response.text(), docName);
     }
     await this.storage.saveDocument(docName, snapshot);
+    publishDocumentStored(docName);
   }
 
   /**

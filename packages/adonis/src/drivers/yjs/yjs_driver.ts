@@ -21,7 +21,7 @@ import type {
   LiveDocumentDriver,
   SelfHostedDriverOptions,
 } from '../../driver.js';
-import { reportCollaborationError } from '../../observability.js';
+import { publishDocumentStored, reportCollaborationError } from '../../observability.js';
 import { countVersionsIn } from '../../storage/shared.js';
 import type {
   CollabConnectionContext,
@@ -200,6 +200,7 @@ export class YjsDriver implements CollaborationDriver, LiveDocumentDriver {
         // so nothing marks it dirty and nothing would ever flush it.
         try {
           await storage.saveDocument(documentName, update);
+          publishDocumentStored(documentName);
         } catch (error) {
           reportCollaborationError({
             scope: 'storage',
@@ -947,6 +948,7 @@ async function persistLiveDocument(
     });
     throw error;
   }
+  publishDocumentStored(documentName);
 }
 
 /**
