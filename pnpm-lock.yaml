@@ -219,8 +219,8 @@ importers:
         specifier: ^1.0.1
         version: 1.0.2(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.1.2))(supports-color@10.2.2)(youch@4.1.1))(@adonisjs/lucid@22.5.1(@adonisjs/assembler@8.6.2(typescript@7.1.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.1.2))(supports-color@10.2.2)(youch@4.1.1))(luxon@3.7.2)(mysql2@3.25.0(@types/node@26.6.12))(pg@8.23.1)(supports-color@10.2.2))
       '@automerge/automerge':
-        specifier: 3.5.0
-        version: 3.5.0
+        specifier: 3.6.0
+        version: 3.6.0
       '@hocuspocus/server':
         specifier: 4.11.0
         version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
@@ -301,8 +301,8 @@ importers:
         specifier: ^1.0.0
         version: 1.0.1
       '@automerge/automerge':
-        specifier: 3.5.0
-        version: 3.5.0
+        specifier: 3.6.0
+        version: 3.6.0
       '@excalidraw/excalidraw':
         specifier: ^0.17.6 || ^0.18.0
         version: 0.18.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -609,8 +609,8 @@ packages:
     resolution: {integrity: sha512-iB9e0z0bQXIwU5yy6yBXNvWzIpY90uOE3pCGW5/gs2ycIWBevofG+dXrIAxqmzVyQ0HJr1zBcaR5/EHmA+25dA==}
     engines: {node: '>= 20.0.0'}
 
-  '@automerge/automerge@3.5.0':
-    resolution: {integrity: sha512-ejbqJWfXWM2QbTcUK/5ugYiQiyOP7LYVAp/RuSvthCc07oek0FClMxEuouuhjrLjVPDSI34RP1ftGc45PF7WRA==}
+  '@automerge/automerge@3.6.0':
+    resolution: {integrity: sha512-YnN/bq1jmBKZEehhpyN7NOYSrphzE32nlJ+eIDB+lVtMF3VavTcmhR/1SayUdulcVIAYeFWQ7J7TADEZKi04Pg==}
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -5077,7 +5077,7 @@ snapshots:
       '@ast-grep/napi-win32-ia32-msvc': 0.51.4
       '@ast-grep/napi-win32-x64-msvc': 0.51.4
 
-  '@automerge/automerge@3.5.0': {}
+  '@automerge/automerge@3.6.0': {}
 
   '@babel/code-frame@7.29.20':
     dependencies:
