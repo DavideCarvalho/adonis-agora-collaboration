@@ -1,5 +1,11 @@
 # @adonis-agora/collaboration
 
+## 1.2.1
+
+### Patch Changes
+
+- fix(deps): update dependency @automerge/automerge to v3.6.0 ([#287](https://github.com/DavideCarvalho/adonis-agora-collaboration/issues/287))
+
 ## 1.2.0
 
 ### Minor Changes
