@@ -40,6 +40,8 @@ function makeDatabase(credentials?: { user: string; password: string }): Databas
             user: credentials?.user ?? decodeURIComponent(url.username),
             password: credentials?.password ?? decodeURIComponent(url.password),
             database: url.pathname.slice(1),
+            // mysql2 >= 3.26 asks for this to log in without TLS; the server is a local throwaway container.
+            allowPublicKeyRetrieval: true,
           },
           pool: { min: 0, max: 4 },
         },
