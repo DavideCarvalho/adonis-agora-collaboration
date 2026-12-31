@@ -123,8 +123,7 @@ export type LiveDocumentAbsence =
  * `undefined`.
  */
 export type LiveDocumentResult<T> =
-  | { live: true; value: T }
-  | { live: false; value?: undefined; reason: LiveDocumentAbsence };
+  { live: true; value: T } | { live: false; value?: undefined; reason: LiveDocumentAbsence };
 
 /** A version registered in the document history. */
 export interface CollabVersion {
